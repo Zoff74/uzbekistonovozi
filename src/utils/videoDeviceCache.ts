@@ -7,33 +7,9 @@ interface StoredVideoRecord { id: string; blob: Blob; size: number; mimeType: st
 interface PartialChunkRecord { key: string; trackId: string; index: number; data: Uint8Array; totalLength: number; mimeType: string; }
 const activeBackgroundDownloads = new Map<string, Promise<void>>();
 const activePreplayDownloads = new Map<string, Promise<{ src: string; fromCache: boolean }>>();
-const progressListeners = new Map<string, Set<(percent: number) => void>>();
-function emitProgress(cleanId: string, percent: number): void {
-  const listeners = progressListeners.get(cleanId);
-  if (!listeners) return;
-  const safe = Math.max(0, Math.min(100, Number(percent) || 0));
-  for (const fn of listeners) { try { fn(safe); } catch {} }
-}
-function subscribeProgress(cleanId: string, onProgress?: (percent: number) => void): () => void {
-  if (!onProgress) return () => {};
-  let set = progressListeners.get(cleanId);
-  if (!set) { set = new Set(); progressListeners.set(cleanId, set); }
-  set.add(onProgress);
-  return () => {
-    const cur = progressListeners.get(cleanId);
-    if (!cur) return;
-    cur.delete(onProgress);
-    if (cur.size === 0) progressListeners.delete(cleanId);
-  };
-}
-function detectVideoExt(hint?: string, name?: string): "mkv" | "mp4" {
-  const s = `${hint || ""} ${name || ""}`.toLowerCase();
-  return s.includes("mkv") || s.includes("matroska") || s.includes("vp9") || s.includes("opus") ? "mkv" : "mp4";
-}
-function normalizeVideoMimeType(rawMime?: string, ext?: "mkv" | "mp4"): string {
+function normalizeVideoMimeType(rawMime?: string): string {
   const cleaned = (rawMime || "").trim().toLowerCase();
-  if (!cleaned || cleaned === "application/octet-stream") return ext === "mkv" ? "video/x-matroska" : "video/mp4";
-  return cleaned;
+  return !cleaned || cleaned === "application/octet-stream" ? "video/mp4" : cleaned;
 }
 function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -87,10 +63,9 @@ async function saveVideoToIndexedDB(id: string, blob: Blob, mimeType: string): P
   try {
     await requestPersistentStorage();
     const db = await openVideoDB();
-    const ext = detectVideoExt(mimeType || blob.type);
     return await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      const req = tx.objectStore(STORE_NAME).put({ id, blob, size: blob.size, mimeType: normalizeVideoMimeType(mimeType || blob.type, ext), savedAt: Date.now() } as StoredVideoRecord);
+      const req = tx.objectStore(STORE_NAME).put({ id, blob, size: blob.size, mimeType: normalizeVideoMimeType(mimeType || blob.type), savedAt: Date.now() } as StoredVideoRecord);
       req.onsuccess = () => resolve(true);
       req.onerror = (e) => { console.error("⚠️ [VIDEO CACHE] Ошибка записи в IndexedDB:", e); resolve(false); };
     });
@@ -112,25 +87,23 @@ async function clearPartialChunksFromDB(trackId: string): Promise<void> {
 async function getVideoFromOPFS(id: string): Promise<File | null> {
   try {
     if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) { console.info(`ℹ️ [VIDEO CACHE] OPFS недоступен в браузере`); return null; }
+    console.info(`🔎 [VIDEO CACHE] Поиск в OPFS: uzov_video_${id}.mp4...`);
     const root = await navigator.storage.getDirectory();
-    for (const name of [`uzov_video_${id}.mkv`, `uzov_video_${id}.mp4`]) {
-      try {
-        console.info(`🔎 [VIDEO CACHE] Поиск в OPFS: ${name}...`);
-        const file = await (await root.getFileHandle(name, { create: false })).getFile();
-        if (file && file.size > 1024) { console.info(`📁 [VIDEO CACHE] Найдено в OPFS: ${name} (${(file.size / 1024 / 1024).toFixed(2)} МБ)`); return file; }
-      } catch {}
+    const file = await (await root.getFileHandle(`uzov_video_${id}.mp4`, { create: false })).getFile();
+    if (file && file.size > 1024) {
+      console.info(`📁 [VIDEO CACHE] Найдено в OPFS: uzov_video_${id}.mp4 (${(file.size / 1024 / 1024).toFixed(2)} МБ)`);
+      return file;
     }
-    console.info(`📭 [VIDEO CACHE] Файл не найден в OPFS для id="${id}"`);
+    console.info(`📭 [VIDEO CACHE] Файл в OPFS пуст или меньше 1 КБ: uzov_video_${id}.mp4`);
     return null;
-  } catch { console.info(`📭 [VIDEO CACHE] Файл не найден в OPFS для id="${id}"`); return null; }
+  } catch { console.info(`📭 [VIDEO CACHE] Файл не найден в OPFS: uzov_video_${id}.mp4`); return null; }
 }
-async function saveVideoToOPFS(id: string, blob: Blob, extHint?: "mkv" | "mp4"): Promise<boolean> {
+async function saveVideoToOPFS(id: string, blob: Blob): Promise<boolean> {
   try {
     await requestPersistentStorage();
     if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return false;
     const root = await navigator.storage.getDirectory();
-    const fileName = `uzov_video_${id}.${extHint || detectVideoExt(blob.type)}`;
-    const fileHandle = await root.getFileHandle(fileName, { create: true });
+    const fileHandle = await root.getFileHandle(`uzov_video_${id}.mp4`, { create: true });
     if (typeof (fileHandle as any).createWritable !== "function") return false;
     const writable = await (fileHandle as any).createWritable();
     await writable.write(blob);
@@ -144,8 +117,7 @@ async function streamFileToOPFS(id: string, file: File): Promise<boolean> {
     await requestPersistentStorage();
     if (typeof navigator === "undefined" || !navigator.storage?.getDirectory || typeof file.stream !== "function") return false;
     const root = await navigator.storage.getDirectory();
-    const fileName = `uzov_video_${id}.${detectVideoExt(file.type, file.name)}`;
-    const fileHandle = await root.getFileHandle(fileName, { create: true });
+    const fileHandle = await root.getFileHandle(`uzov_video_${id}.mp4`, { create: true });
     if (typeof (fileHandle as any).createWritable !== "function") return false;
     const writable = await (fileHandle as any).createWritable();
     const reader = file.stream().getReader();
@@ -166,37 +138,37 @@ async function streamFileToOPFS(id: string, file: File): Promise<boolean> {
       return Boolean(verified && (file.size <= 0 || verified.size === file.size));
     } catch (err) {
       await writable.close().catch(() => {});
-      await root.removeEntry(fileName).catch(() => {});
+      await root.removeEntry(`uzov_video_${id}.mp4`).catch(() => {});
       throw err;
     }
   } catch { return false; }
 }
-async function backgroundPersistToOPFS(cleanId: string, streamUrl: string): Promise<boolean> {
+async function backgroundPersistToOPFS(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void, externalSignal?: AbortSignal): Promise<boolean> {
   try {
     if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return false;
     await requestPersistentStorage();
     const root = await navigator.storage.getDirectory();
-    let ext: "mkv" | "mp4" = "mp4", tempName = `uzov_part_${cleanId}.mp4`, finalName = `uzov_video_${cleanId}.mp4`;
+    const tempName = `uzov_part_${cleanId}.mp4`;
+    const finalName = `uzov_video_${cleanId}.mp4`;
+    const tempHandle = await root.getFileHandle(tempName, { create: true });
+    if (typeof (tempHandle as any).createWritable !== "function") { console.warn(`⚠️ [VIDEO CACHE] createWritable недоступен для OPFS (${cleanId})`); return false; }
     try { localStorage.removeItem(`uzov_meta_${cleanId}`); } catch {}
     await clearPartialChunksFromDB(cleanId);
+    const writable = await (tempHandle as any).createWritable({ keepExistingData: false });
     let receivedBytes = 0, totalLength = 0, writeCounter = 0, lastLoggedMb = 0, completedCleanly = false;
-    let writable: any = null, tempHandle: any = null;
     try {
+      if (externalSignal?.aborted) throw new DOMException("Aborted", "AbortError");
       let stallTimer: ReturnType<typeof setTimeout> | null = null;
       const reqController = new AbortController();
-      const resetStallTimer = () => { if (stallTimer) clearTimeout(stallTimer); stallTimer = setTimeout(() => reqController.abort(), 90000); };
+      const onExternalAbort = () => reqController.abort();
+      externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+      const resetStallTimer = () => { if (stallTimer) clearTimeout(stallTimer); stallTimer = setTimeout(() => reqController.abort(), 30000); };
       try {
         resetStallTimer();
         console.info(`🌐 [VIDEO CACHE] Целевой последовательный запрос в OPFS: ${streamUrl}`);
         const res = await fetch(streamUrl, { cache: "no-store", signal: reqController.signal });
         console.info(`📡 [VIDEO CACHE] Ответ fetch (${cleanId}): HTTP ${res.status}, Content-Length=${res.headers.get("Content-Length") || "?"}, X-Total-Size=${res.headers.get("X-Total-Size") || "?"}`);
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        ext = detectVideoExt(res.headers.get("Content-Type") || "", res.headers.get("Content-Disposition") || streamUrl);
-        tempName = `uzov_part_${cleanId}.${ext}`;
-        finalName = `uzov_video_${cleanId}.${ext}`;
-        tempHandle = await root.getFileHandle(tempName, { create: true });
-        if (typeof (tempHandle as any).createWritable !== "function") { console.warn(`⚠️ [VIDEO CACHE] createWritable недоступен для OPFS (${cleanId})`); return false; }
-        writable = await (tempHandle as any).createWritable({ keepExistingData: false });
         totalLength = Number(res.headers.get("X-Total-Size") || res.headers.get("Content-Length") || 0);
         const reader = res.body.getReader();
         let firstChunkLogged = false;
@@ -225,14 +197,14 @@ async function backgroundPersistToOPFS(cleanId: string, streamUrl: string): Prom
             console.info(`⏳ [VIDEO CACHE] Прогресс OPFS id="${cleanId}": ${(receivedBytes / 1024 / 1024).toFixed(1)} МБ${totalLength > 0 ? ` / ${(totalLength / 1024 / 1024).toFixed(1)} МБ (${Math.round((receivedBytes / totalLength) * 100)}%)` : ""}`);
           }
           if (totalLength > 0) {
-            emitProgress(cleanId, Math.min(99.9999, (receivedBytes / totalLength) * 100));
+            onProgress?.(Math.min(99.9999, (receivedBytes / totalLength) * 100));
             if (receivedBytes >= totalLength) { await reader.cancel().catch(() => {}); completedCleanly = true; break; }
-          } else { emitProgress(cleanId, Math.min(95, 10 + (receivedBytes / (1024 * 1024)) * 2)); }
+          } else { onProgress?.(Math.min(95, 10 + (receivedBytes / (1024 * 1024)) * 2)); }
         }
-      } finally { if (stallTimer) clearTimeout(stallTimer); }
-      if (writable) await writable.close();
+      } finally { externalSignal?.removeEventListener("abort", onExternalAbort); if (stallTimer) clearTimeout(stallTimer); }
+      await writable.close();
     } catch (err) {
-      if (writable) await writable.close().catch(() => {});
+      await writable.close().catch(() => {});
       await root.removeEntry(tempName).catch(() => {});
       throw err;
     }
@@ -240,8 +212,8 @@ async function backgroundPersistToOPFS(cleanId: string, streamUrl: string): Prom
       await root.removeEntry(tempName).catch(() => {});
       return false;
     }
-    if (tempHandle && typeof (tempHandle as any).move === "function") await (tempHandle as any).move(finalName);
-    else if (tempHandle) {
+    if (typeof (tempHandle as any).move === "function") await (tempHandle as any).move(finalName);
+    else {
       const completedFile = await tempHandle.getFile();
       const finalWritable = await (await root.getFileHandle(finalName, { create: true }) as any).createWritable();
       await finalWritable.write(completedFile);
@@ -250,26 +222,30 @@ async function backgroundPersistToOPFS(cleanId: string, streamUrl: string): Prom
     }
     const readyFile = await getVideoFromOPFS(cleanId);
     if (readyFile && (totalLength <= 0 || readyFile.size === totalLength)) {
-      console.info(`💾 [VIDEO CACHE] Сохранено в OPFS: ${finalName} (${(readyFile.size / 1024 / 1024).toFixed(2)} МБ)`);
-      emitProgress(cleanId, 100);
+      console.info(`💾 [VIDEO CACHE] Сохранено в OPFS: ${cleanId} (${(readyFile.size / 1024 / 1024).toFixed(2)} МБ)`);
+      onProgress?.(100);
       return true;
     }
     await root.removeEntry(finalName).catch(() => {});
     return false;
   } catch (err: any) {
+    if (err?.name === "AbortError") { console.info(`🛑 [VIDEO CACHE] Загрузка OPFS отменена для id="${cleanId}"`); throw err; }
     console.warn(`⚠️ [VIDEO CACHE] Ошибка backgroundPersistToOPFS для id="${cleanId}":`, err?.message || err);
     return false;
   }
 }
-async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string): Promise<boolean> {
+async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void, externalSignal?: AbortSignal): Promise<boolean> {
   try {
     console.info(`⬇️ [VIDEO CACHE] Переход к целостной загрузке в IndexedDB для id="${cleanId}"`);
     await clearPartialChunksFromDB(cleanId);
     const chunks: Uint8Array[] = [];
     let receivedBytes = 0, totalLength = 0, contentType = "video/mp4", completedCleanly = false;
+    if (externalSignal?.aborted) throw new DOMException("Aborted", "AbortError");
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     const reqController = new AbortController();
-    const resetStallTimer = () => { if (stallTimer) clearTimeout(stallTimer); stallTimer = setTimeout(() => reqController.abort(), 90000); };
+    const onExternalAbort = () => reqController.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    const resetStallTimer = () => { if (stallTimer) clearTimeout(stallTimer); stallTimer = setTimeout(() => reqController.abort(), 30000); };
     try {
       resetStallTimer();
       console.info(`🌐 [VIDEO CACHE] Целевой последовательный запрос в IndexedDB: ${streamUrl}`);
@@ -277,8 +253,7 @@ async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string):
       console.info(`📡 [VIDEO CACHE] Ответ fetch IDB (${cleanId}): HTTP ${res.status}`);
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       totalLength = Number(res.headers.get("X-Total-Size") || res.headers.get("Content-Length") || 0);
-      const ext = detectVideoExt(res.headers.get("Content-Type") || "", streamUrl);
-      contentType = normalizeVideoMimeType(res.headers.get("Content-Type") || "", ext);
+      contentType = normalizeVideoMimeType(res.headers.get("Content-Type") || "video/mp4");
       const reader = res.body.getReader();
       let step = 0;
       while (true) {
@@ -301,11 +276,11 @@ async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string):
         receivedBytes += copy.byteLength;
         if (++step % 24 === 0) await yieldToMain();
         if (totalLength > 0) {
-          emitProgress(cleanId, Math.min(99.9999, (receivedBytes / totalLength) * 100));
+          onProgress?.(Math.min(99.9999, (receivedBytes / totalLength) * 100));
           if (receivedBytes >= totalLength) { await reader.cancel().catch(() => {}); completedCleanly = true; break; }
-        } else { emitProgress(cleanId, Math.min(95, 10 + (receivedBytes / (1024 * 1024)) * 2)); }
+        } else { onProgress?.(Math.min(95, 10 + (receivedBytes / (1024 * 1024)) * 2)); }
       }
-    } finally { if (stallTimer) clearTimeout(stallTimer); }
+    } finally { externalSignal?.removeEventListener("abort", onExternalAbort); if (stallTimer) clearTimeout(stallTimer); }
     if (!completedCleanly || receivedBytes <= 1024) return false;
     const finalBlob = new Blob(chunks as unknown as BlobPart[], { type: contentType });
     if (totalLength > 0 && finalBlob.size !== totalLength) {
@@ -314,9 +289,10 @@ async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string):
     }
     await saveVideoToIndexedDB(cleanId, finalBlob, contentType);
     console.info(`💾 [VIDEO CACHE] Сохранено в IndexedDB: ${cleanId} (${(finalBlob.size / 1024 / 1024).toFixed(2)} МБ)`);
-    emitProgress(cleanId, 100);
+    onProgress?.(100);
     return true;
   } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
     console.warn(`⚠️ [VIDEO CACHE] Ошибка backgroundPersistToIndexedDB для id="${cleanId}":`, err?.message || err);
     return false;
   }
@@ -327,10 +303,8 @@ export async function downloadVideoBeforePlayback(trackId: string, signal: Abort
   console.info(`🚀 [VIDEO CACHE] downloadVideoBeforePlayback старт: cleanId="${cleanId}", streamUrl="${streamUrl}"`);
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   await requestPersistentStorage();
-  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   const opfsFile = await getVideoFromOPFS(cleanId);
   if (opfsFile) {
-    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     const blobUrl = URL.createObjectURL(opfsFile);
     console.info(`✅ [VIDEO CACHE] Запуск с диска (OPFS): ${cleanId} -> ${blobUrl}`);
     onProgress?.(100);
@@ -338,52 +312,36 @@ export async function downloadVideoBeforePlayback(trackId: string, signal: Abort
   }
   const cachedBlob = await getVideoFromIndexedDB(cleanId);
   if (cachedBlob) {
-    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     const blobUrl = URL.createObjectURL(cachedBlob);
     console.info(`✅ [VIDEO CACHE] Запуск с диска (IndexedDB): ${cleanId} -> ${blobUrl}`);
     onProgress?.(100);
     return { src: blobUrl, fromCache: true };
   }
-  const unsubscribe = subscribeProgress(cleanId, onProgress);
-  try {
-    let downloadJob = activePreplayDownloads.get(cleanId);
-    if (downloadJob) { console.info(`🔁 [VIDEO CACHE] Подключаемся к активной загрузке для id="${cleanId}"`); }
-    else {
-      downloadJob = (async (): Promise<{ src: string; fromCache: boolean }> => {
-        try {
-          if (await backgroundPersistToOPFS(cleanId, streamUrl)) {
-            const readyOpfs = await getVideoFromOPFS(cleanId);
-            if (readyOpfs) return { src: URL.createObjectURL(readyOpfs), fromCache: true };
-          }
-          if (await backgroundPersistToIndexedDB(cleanId, streamUrl)) {
-            const readyIdb = await getVideoFromIndexedDB(cleanId);
-            if (readyIdb) return { src: URL.createObjectURL(readyIdb), fromCache: true };
-          }
-          throw new Error("Не удалось сохранить видеофайл на устройство перед воспроизведением");
-        } finally { activePreplayDownloads.delete(cleanId); }
-      })();
-      activePreplayDownloads.set(cleanId, downloadJob);
-    }
-    const result = await new Promise<{ src: string; fromCache: boolean }>((resolve, reject) => {
-      const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
-      signal.addEventListener("abort", onAbort, { once: true });
-      downloadJob!.then(
-        (res) => { signal.removeEventListener("abort", onAbort); resolve(res); },
-        (err) => { signal.removeEventListener("abort", onAbort); reject(err); }
-      );
-    });
-    if (signal.aborted) { revokeLocalVideoUrl(result.src); throw new DOMException("Aborted", "AbortError"); }
-    return result;
-  } finally { unsubscribe(); }
+  const existingJob = activePreplayDownloads.get(cleanId);
+  if (existingJob) { console.info(`🔁 [VIDEO CACHE] Подключаемся к активной загрузке для id="${cleanId}"`); return existingJob; }
+  const downloadJob = (async (): Promise<{ src: string; fromCache: boolean }> => {
+    try {
+      if (await backgroundPersistToOPFS(cleanId, streamUrl, onProgress, signal)) {
+        const readyOpfs = await getVideoFromOPFS(cleanId);
+        if (readyOpfs) return { src: URL.createObjectURL(readyOpfs), fromCache: true };
+      }
+      if (await backgroundPersistToIndexedDB(cleanId, streamUrl, onProgress, signal)) {
+        const readyIdb = await getVideoFromIndexedDB(cleanId);
+        if (readyIdb) return { src: URL.createObjectURL(readyIdb), fromCache: true };
+      }
+      throw new Error("Не удалось сохранить видеофайл на устройство перед воспроизведением");
+    } finally { activePreplayDownloads.delete(cleanId); }
+  })();
+  activePreplayDownloads.set(cleanId, downloadJob);
+  return downloadJob;
 }
 function triggerBackgroundDiskCache(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void): void {
-  const unsubscribe = subscribeProgress(cleanId, onProgress);
   if (activeBackgroundDownloads.has(cleanId)) return;
   const job = (async () => {
     try {
       await yieldToMain();
-      if (!(await backgroundPersistToOPFS(cleanId, streamUrl))) await backgroundPersistToIndexedDB(cleanId, streamUrl);
-    } catch {} finally { activeBackgroundDownloads.delete(cleanId); unsubscribe(); }
+      if (!(await backgroundPersistToOPFS(cleanId, streamUrl, onProgress))) await backgroundPersistToIndexedDB(cleanId, streamUrl, onProgress);
+    } catch {} finally { activeBackgroundDownloads.delete(cleanId); }
   })();
   activeBackgroundDownloads.set(cleanId, job);
 }
@@ -405,9 +363,8 @@ export async function loadVideoToDevice(trackId: string, signal: AbortSignal, on
 export async function precacheUploadedVideo(trackId: string, file: File): Promise<void> {
   const cleanId = String(trackId || "").trim();
   if (!cleanId || !file || file.size <= 1024) return;
-  const ext = detectVideoExt(file.type, file.name);
-  if (!(await streamFileToOPFS(cleanId, file)) && !(await saveVideoToOPFS(cleanId, file, ext))) {
-    await saveVideoToIndexedDB(cleanId, file, normalizeVideoMimeType(file.type, ext));
+  if (!(await streamFileToOPFS(cleanId, file)) && !(await saveVideoToOPFS(cleanId, file))) {
+    await saveVideoToIndexedDB(cleanId, file, normalizeVideoMimeType(file.type));
   }
   console.info(`⚡ [VIDEO CACHE] Загруженное автором видео сохранено в локальный кэш: ${cleanId}`);
 }

@@ -6,18 +6,12 @@ import { dbConnect } from "@/lib/mongoose";
 import { Comment } from "@/models/Comment";
 import "@/models/User";
 
-export const dynamic = "force-dynamic";
-
-function formatCommentDate(rawDate: unknown): string {
-  const date = new Date(rawDate as string | number | Date);
-  if (Number.isNaN(date.getTime())) return "";
-  return `${String(date.getDate()).padStart(2, "0")}.${String(date.getMonth() + 1).padStart(2, "0")}.${date.getFullYear()}, ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const targetId = String(searchParams.get("targetId") || "").trim();
+    const targetId = searchParams.get("targetId");
 
     if (!targetId) {
       return NextResponse.json({ error: "targetId is required" }, { status: 400 });
@@ -29,26 +23,30 @@ export async function GET(request: Request) {
       .populate("userId", "username image")
       .populate({
         path: "parentId",
-        select: "text userId",
         populate: { path: "userId", select: "username" },
       })
       .sort({ createdAt: 1 })
       .lean();
 
-    const formattedComments = comments.map((c: any) => ({
-      id: c._id.toString(),
-      parentId: c.parentId ? (typeof c.parentId === "object" && c.parentId._id ? c.parentId._id.toString() : String(c.parentId)) : null,
-      user: {
-        name: c.userId?.username || "Foydalanuvchi",
-        image: c.userId?.image || null,
-      },
-      text: c.text,
-      replyTo: c.parentId && typeof c.parentId === "object" ? {
-        userName: c.parentId.userId?.username || "Foydalanuvchi",
-        text: c.parentId.text,
-      } : null,
-      createdAt: formatCommentDate(c.createdAt),
-    }));
+    const formattedComments = comments.map((c: any) => {
+      const date = new Date(c.createdAt);
+      const formattedDate = `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}, ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+
+      return {
+        id: c._id.toString(),
+        parentId: c.parentId ? (typeof c.parentId === "object" && c.parentId._id ? c.parentId._id.toString() : String(c.parentId)) : null,
+        user: {
+          name: c.userId?.username || "Foydalanuvchi",
+          image: c.userId?.image || null,
+        },
+        text: c.text,
+        replyTo: c.parentId && typeof c.parentId === "object" ? {
+          userName: c.parentId.userId?.username || "Foydalanuvchi",
+          text: c.parentId.text,
+        } : null,
+        createdAt: formattedDate,
+      };
+    });
 
     return NextResponse.json(formattedComments);
   } catch (error) {
@@ -65,12 +63,9 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const targetId = String(body?.targetId || "").trim();
-    const targetType = String(body?.targetType || "track").trim() || "track";
-    const text = String(body?.text || "").trim();
-    const parentId = body?.parentId ? String(body.parentId).trim() : null;
+    const { targetId, targetType, text, parentId } = body;
 
-    if (!targetId || !text) {
+    if (!targetId || !text || !text.trim()) {
       return NextResponse.json({ error: "targetId and text are required" }, { status: 400 });
     }
 
@@ -79,37 +74,39 @@ export async function POST(request: Request) {
 
     const newComment = await Comment.create({
       targetId,
-      targetType,
+      targetType: targetType || "track",
       userId,
-      text,
-      parentId,
+      text: text.trim(),
+      parentId: parentId || null,
     });
 
-    let replyTo: { userName: string; text: string } | null = null;
+    await newComment.populate("userId", "username image");
     if (parentId) {
-      const parentDoc: any = await Comment.findById(parentId)
-        .select("text userId")
-        .populate("userId", "username")
-        .lean();
-      if (parentDoc) {
-        replyTo = {
-          userName: parentDoc.userId?.username || "Foydalanuvchi",
-          text: parentDoc.text,
-        };
-      }
+      await newComment.populate({
+        path: "parentId",
+        populate: { path: "userId", select: "username" },
+      });
     }
 
-    const sessionUser: any = session.user;
+    const populatedUser: any = newComment.userId;
+    const parentComment: any = newComment.parentId;
+
+    const date = new Date(newComment.createdAt);
+    const formattedDate = `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}, ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+
     const formattedResponse = {
       id: newComment._id.toString(),
-      parentId: parentId || null,
+      parentId: parentComment ? (typeof parentComment === "object" && parentComment._id ? parentComment._id.toString() : String(parentComment)) : null,
       user: {
-        name: sessionUser?.username || sessionUser?.name || "Foydalanuvchi",
-        image: sessionUser?.image || null,
+        name: populatedUser?.username || "Foydalanuvchi",
+        image: populatedUser?.image || null,
       },
       text: newComment.text,
-      replyTo,
-      createdAt: formatCommentDate(newComment.createdAt),
+      replyTo: parentComment && typeof parentComment === "object" ? {
+        userName: parentComment.userId?.username || "Foydalanuvchi",
+        text: parentComment.text,
+      } : null,
+      createdAt: formattedDate,
     };
 
     return NextResponse.json(formattedResponse, { status: 201 });
