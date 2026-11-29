@@ -83,7 +83,6 @@ export default function Header() {
                 />
               </div>
             </Link>
-
             <div className="min-w-0 flex flex-col justify-center">
               <Link href="/" className="font-black tracking-wide bg-gradient-to-r from-white via-slate-200 to-emerald-400 bg-clip-text text-transparent flex flex-col text-sm sm:text-base leading-snug py-0.5">
                 <span style={{ fontFamily: "'Bad Script', cursive, sans-serif" }} className="whitespace-nowrap overflow-visible">
@@ -403,14 +402,14 @@ export default function Header() {
               onClick={() => setIsMobileIjodkorOpen(false)}
               className="px-3 py-2 text-slate-200 hover:text-[#39FF14] hover:bg-white/5 rounded-lg transition"
             >
-- {tr("Матн муаллифлари", "Matn mualliflari", "Авторы текстов", "Lyricists")}
+              {tr("Матн муаллифлари", "Matn mualliflari", "Авторы текстов", "Lyricists")}
             </Link>
             <Link
               href={getHref("/catalogIjodkorlar?category=composers")}
               onClick={() => setIsMobileIjodkorOpen(false)}
               className="px-3 py-2 text-slate-200 hover:text-[#39FF14] hover:bg-white/5 rounded-lg transition"
             >
-- {tr("Композитор / Бастакорлар", "Kompozitor / Bastakorlar", "Композиторы", "Composers")}
+              {tr("Композитор / Бастакорлар", "Kompozitor / Bastakorlar", "Композиторы", "Composers")}
             </Link>
           </div>
         )}
@@ -422,21 +421,21 @@ export default function Header() {
               onClick={() => setIsMobileVokalOpen(false)}
               className="px-3 py-2 text-slate-200 hover:text-[#39FF14] hover:bg-white/5 rounded-lg transition"
             >
-- {tr("Акапелла", "Akapella", "Акапелла", "Akapella")}
+              {tr("Акапелла", "Akapella", "Акапелла", "Akapella")}
             </Link>
             <Link
               href={getHref("/catalogVokal?category=opera")}
               onClick={() => setIsMobileVokalOpen(false)}
               className="px-3 py-2 text-slate-200 hover:text-[#39FF14] hover:bg-white/5 rounded-lg transition"
             >
-- {tr("Опера", "Opera", "Опера", "Opera")}
+              {tr("Опера", "Opera", "Опера", "Opera")}
             </Link>
             <Link
               href={getHref("/catalogVokal?category=estrada")}
               onClick={() => setIsMobileVokalOpen(false)}
               className="px-3 py-2 text-slate-200 hover:text-[#39FF14] hover:bg-white/5 rounded-lg transition"
             >
-- {tr("Эстрада", "Estrada", "Эстрада", "Estrada")}
+              {tr("Эстрада", "Estrada", "Эстрада", "Estrada")}
             </Link>
           </div>
         )}

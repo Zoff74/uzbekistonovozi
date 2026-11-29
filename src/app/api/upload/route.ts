@@ -1,17 +1,14 @@
 import { Logger } from "telegram/extensions/Logger";
-
 try { Logger.setLevel("none"); } catch {}
 process.removeAllListeners('unhandledRejection');
 process.on('unhandledRejection', (reason: any) => {
     const msg = reason?.message || String(reason);
     if (msg.includes('TIMEOUT') || msg.includes('updates.js') || reason?.stack?.includes('updates.js')) return;
 });
-
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const maxDuration = 600;
 export const runtime = 'nodejs';
-
 import { NextResponse, NextRequest } from "next/server";
 import ImageKit from "@imagekit/nodejs";
 import { getServerSession } from "next-auth";
@@ -27,9 +24,7 @@ import { promisify } from "util";
 import readline from "readline";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions";
-
 const execFileAsync = promisify(execFile);
-
 const MAX_VIDEO_SIZE_MB = Number(process.env.MAX_VIDEO_SIZE_MB || 2048);
 const MAX_VIDEO_BYTES = MAX_VIDEO_SIZE_MB * 1024 * 1024;
 const ETALON_WIDTH = 1280;
@@ -38,7 +33,6 @@ const ETALON_VIDEO_BITRATE_KBPS = 1550;
 const ETALON_AUDIO_BITRATE_KBPS = 128;
 const ALLOWED_VIDEO_EXTENSIONS = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"];
 const PROGRESS_TTL_MS = 30 * 60 * 1000;
-
 interface QualityPreset {
     label: string;
     videoBitrateKbps: number;
@@ -46,7 +40,6 @@ interface QualityPreset {
     bufsizeKbps: number;
     audioBitrateKbps: number;
 }
-
 const QUALITY_PRESETS: Record<"144p" | "240p" | "360p" | "480p" | "720p", QualityPreset> = {
     "144p": { label: "144p", videoBitrateKbps: 350, maxrateKbps: 420, bufsizeKbps: 840, audioBitrateKbps: ETALON_AUDIO_BITRATE_KBPS },
     "240p": { label: "240p", videoBitrateKbps: 600, maxrateKbps: 700, bufsizeKbps: 1400, audioBitrateKbps: ETALON_AUDIO_BITRATE_KBPS },
@@ -54,9 +47,7 @@ const QUALITY_PRESETS: Record<"144p" | "240p" | "360p" | "480p" | "720p", Qualit
     "480p": { label: "480p", videoBitrateKbps: 1300, maxrateKbps: 1500, bufsizeKbps: 3000, audioBitrateKbps: ETALON_AUDIO_BITRATE_KBPS },
     "720p": { label: "720p", videoBitrateKbps: ETALON_VIDEO_BITRATE_KBPS, maxrateKbps: 1800, bufsizeKbps: 3600, audioBitrateKbps: ETALON_AUDIO_BITRATE_KBPS },
 };
-
 const imagekit = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY || "dummy_private_key" });
-
 export interface UploadProgressState {
     stage: "uploading" | "converting" | "sending_telegram" | "done" | "error";
     percent: number;
@@ -64,14 +55,11 @@ export interface UploadProgressState {
     result?: { success: boolean; fileId: string; messageId: number; telegramMessageId: number; url: string; name: string; };
     updatedAt: number;
 }
-
 const globalForUploadProgress = globalThis as typeof globalThis & { __uzovUploadProgressMap?: Map<string, UploadProgressState>; };
-
 export function getUploadProgressMap(): Map<string, UploadProgressState> {
     if (!globalForUploadProgress.__uzovUploadProgressMap) globalForUploadProgress.__uzovUploadProgressMap = new Map<string, UploadProgressState>();
     return globalForUploadProgress.__uzovUploadProgressMap;
 }
-
 function pruneStaleProgressEntries(map: Map<string, UploadProgressState>, now: number) {
     if (map.size < 20) return;
     for (const [key, value] of map.entries()) {
@@ -80,7 +68,6 @@ function pruneStaleProgressEntries(map: Map<string, UploadProgressState>, now: n
         }
     }
 }
-
 function setUploadProgressState(uploadId: string, state: Omit<UploadProgressState, "updatedAt">) {
     if (!uploadId) return;
     const now = Date.now();
@@ -96,7 +83,6 @@ function setUploadProgressState(uploadId: string, state: Omit<UploadProgressStat
                 : prev && prev.stage === state.stage
                     ? Math.max(prev.percent, rawPercent)
                     : rawPercent;
-
     map.set(uploadId, {
         ...state,
         percent: Number(monotonicPercent.toFixed(4)),
@@ -104,9 +90,7 @@ function setUploadProgressState(uploadId: string, state: Omit<UploadProgressStat
     });
     if (state.stage === "error") console.error(`🛑 [UPLOAD PROGRESS ERROR] uploadId=${uploadId} | detail=${state.detail || "нет описания"}`);
 }
-
 interface MediaProbeInfo { videoCodec: string; pixFmt: string; audioCodec: string; width: number; height: number; durationSec: number; }
-
 function parseOutTimeToSeconds(line: string): number | null {
     const trimmed = line.trim();
     if (trimmed.startsWith("out_time_us=") || trimmed.startsWith("out_time_ms=")) {
@@ -119,17 +103,14 @@ function parseOutTimeToSeconds(line: string): number | null {
     }
     return null;
 }
-
 function extractFfmpegErrorDetail(err: any, stderrTail: string[] = []): string {
     const stderr = typeof err?.stderr === "string" && err.stderr.trim() ? err.stderr.trim() : stderrTail.join(" | ").trim();
     if (stderr) return stderr.split(/\r?\n/).map((l: string) => l.trim()).filter(Boolean).slice(-10).join(" | ");
     return err?.message || String(err || "неизвестная ошибка ffmpeg");
 }
-
 function isAbove720pResolution(width: number, height: number): boolean {
     return (width > 0 && width > ETALON_WIDTH) || (height > 0 && height > ETALON_HEIGHT);
 }
-
 function selectQualityPreset(width: number, height: number, exceeds720p: boolean): QualityPreset {
     if (exceeds720p || width <= 0 || height <= 0) return QUALITY_PRESETS["720p"];
     const minorSide = Math.min(width, height);
@@ -139,9 +120,10 @@ function selectQualityPreset(width: number, height: number, exceeds720p: boolean
     if (minorSide <= 540) return QUALITY_PRESETS["480p"];
     return QUALITY_PRESETS["720p"];
 }
-
 async function probeMediaCodecs(inputPath: string, uploadId?: string): Promise<MediaProbeInfo | null> {
+    const probeStartMs = Date.now();
     for (let attempt = 1; attempt <= 2; attempt++) {
+        const attemptStartMs = Date.now();
         try {
             const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,pix_fmt,width,height,duration", "-of", "json", inputPath], { timeout: 60000 });
             const parsed = JSON.parse(stdout || "{}");
@@ -151,6 +133,7 @@ async function probeMediaCodecs(inputPath: string, uploadId?: string): Promise<M
             const formatDuration = Number(parsed?.format?.duration || 0);
             const streamDuration = Number(videoStream?.duration || audioStream?.duration || 0);
             const durationSec = formatDuration > 0 ? formatDuration : streamDuration;
+            console.info(`⏱️ [TIMING ffprobe] uploadId=${uploadId || "-"} | attempt=${attempt} | ${((Date.now() - attemptStartMs) / 1000).toFixed(2)}s (total=${((Date.now() - probeStartMs) / 1000).toFixed(2)}s)`);
             return {
                 videoCodec: String(videoStream?.codec_name || "").toLowerCase(),
                 pixFmt: String(videoStream?.pix_fmt || "").toLowerCase(),
@@ -160,14 +143,15 @@ async function probeMediaCodecs(inputPath: string, uploadId?: string): Promise<M
                 durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0,
             };
         } catch (err: any) {
-            console.error(`❌ [FFPROBE ATTEMPT ${attempt} FAILED] uploadId=${uploadId || "-"} | file=${inputPath} | ${err?.stderr ? `${err.message} | ${String(err.stderr).trim()}` : (err?.message || String(err))}`);
+            console.error(`❌ [FFPROBE ATTEMPT ${attempt} FAILED] uploadId=${uploadId || "-"} | elapsed=${((Date.now() - attemptStartMs) / 1000).toFixed(2)}s | file=${inputPath} | ${err?.stderr ? `${err.message} | ${String(err.stderr).trim()}` : (err?.message || String(err))}`);
             if (attempt < 2) await new Promise((r) => setTimeout(r, 1000));
         }
     }
+    console.info(`⏱️ [TIMING ffprobe] uploadId=${uploadId || "-"} | failed after ${((Date.now() - probeStartMs) / 1000).toFixed(2)}s`);
     return null;
 }
-
 async function runFfmpegWithProgress(args: string[], durationSec: number, uploadId: string, stage: "converting" | "sending_telegram"): Promise<void> {
+    const cmdStartMs = Date.now();
     return new Promise((resolve, reject) => {
         const stderrTail: string[] = [];
         let settled = false;
@@ -202,21 +186,24 @@ async function runFfmpegWithProgress(args: string[], durationSec: number, upload
         child.on("error", (err) => {
             if (settled) return; settled = true;
             const detail = extractFfmpegErrorDetail(err, stderrTail);
-            console.error(`❌ [FFMPEG SPAWN ERROR] uploadId=${uploadId} | ${detail}`);
+            console.error(`❌ [FFMPEG SPAWN ERROR] uploadId=${uploadId} | elapsed=${((Date.now() - cmdStartMs) / 1000).toFixed(2)}s | ${detail}`);
             reject(new Error(detail));
         });
         child.on("close", (code, signal) => {
             if (settled) return; settled = true;
-            if (code === 0) { setUploadProgressState(uploadId, { stage, percent: 100 }); resolve(); }
-            else {
+            const elapsedSec = ((Date.now() - cmdStartMs) / 1000).toFixed(2);
+            if (code === 0) {
+                console.info(`⏱️ [TIMING ffmpeg process] uploadId=${uploadId} | stage=${stage} | ${elapsedSec}s`);
+                setUploadProgressState(uploadId, { stage, percent: 100 });
+                resolve();
+            } else {
                 const detail = extractFfmpegErrorDetail({ message: `ffmpeg завершился с кодом ${code}${signal ? ` (${signal})` : ""}` }, stderrTail);
-                console.error(`❌ [FFMPEG EXIT ${code}${signal ? `/${signal}` : ""}] uploadId=${uploadId} | ${detail}`);
+                console.error(`❌ [FFMPEG EXIT ${code}${signal ? `/${signal}` : ""}] uploadId=${uploadId} | elapsed=${elapsedSec}s | ${detail}`);
                 reject(new Error(detail));
             }
         });
     });
 }
-
 async function runEtalonMp4Transcode(
     inputPath: string,
     outputPath: string,
@@ -232,13 +219,11 @@ async function runEtalonMp4Transcode(
     const scaleFilter = exceeds720p
         ? `scale='min(${ETALON_WIDTH},iw)':'min(${ETALON_HEIGHT},ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2`
         : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-
     const preset = selectQualityPreset(width, height, exceeds720p);
     const isSourceAac = audioCodec === "aac";
     const audioArgs = isSourceAac
         ? ["-c:a", "copy"]
         : ["-c:a", "aac", "-b:a", `${preset.audioBitrateKbps}k`, "-ac", "2", "-ar", "44100"];
-
     const ffmpegArgs = [
         "-threads", threadCount,
         "-i", inputPath,
@@ -260,7 +245,6 @@ async function runEtalonMp4Transcode(
         ...audioArgs,
         outputPath,
     ];
-
     const startMs = Date.now();
     setUploadProgressState(uploadId, { stage: "converting", percent: 0.01 });
     console.info(`🎬 [UPLOAD VIDEO] uploadId=${uploadId} | Конвертируем в MP4 (${preset.label}, v=${videoCodec || "unknown"}, a=${isSourceAac ? "copy(aac)" : `aac(${audioCodec || "unknown"})`}, ${width || "?"}x${height || "?"}, downscale720p=${exceeds720p}, v=${preset.videoBitrateKbps}k, ${durationSec.toFixed(1)}s)...`);
@@ -272,20 +256,23 @@ async function runEtalonMp4Transcode(
             await fs.unlink(outputPath).catch(() => {});
             return false;
         }
+        const totalElapsed = ((Date.now() - startMs) / 1000).toFixed(2);
         setUploadProgressState(uploadId, { stage: "converting", percent: 100 });
-        console.info(`✅ [UPLOAD VIDEO] uploadId=${uploadId} | MP4 готов за ${((Date.now() - startMs) / 1000).toFixed(1)}s (${(outStat.size / 1024 / 1024).toFixed(2)} МБ)`);
+        console.info(`✅ [UPLOAD VIDEO] uploadId=${uploadId} | MP4 готов за ${totalElapsed}s (${(outStat.size / 1024 / 1024).toFixed(2)} МБ)`);
+        console.info(`⏱️ [TIMING ffmpeg transcode] uploadId=${uploadId} | ${totalElapsed}s`);
         return true;
     } catch (err: any) {
         const detail = extractFfmpegErrorDetail(err);
-        console.error(`❌ [FFMPEG TRANSCODE FAILED] uploadId=${uploadId} | ${detail}`);
+        console.error(`❌ [FFMPEG TRANSCODE FAILED] uploadId=${uploadId} | elapsed=${((Date.now() - startMs) / 1000).toFixed(2)}s | ${detail}`);
         await fs.unlink(outputPath).catch(() => {});
         throw new Error(detail);
     }
 }
-
 async function normalizeVideoForWeb(inputPath: string, originalName: string, tempDir: string, uniqueId: number, uploadId: string): Promise<{ filePath: string; isTempConverted: boolean }> {
+    const normStartMs = Date.now();
     const extByName = path.extname(originalName || inputPath).toLowerCase();
     const isMp4 = extByName === ".mp4" || inputPath.toLowerCase().endsWith(".mp4");
+    const isMkv = extByName === ".mkv" || inputPath.toLowerCase().endsWith(".mkv");
     const probe = await probeMediaCodecs(inputPath, uploadId);
     const durationSec = probe?.durationSec || 0;
     const width = probe?.width || 0;
@@ -293,28 +280,30 @@ async function normalizeVideoForWeb(inputPath: string, originalName: string, tem
     const videoCodec = probe?.videoCodec || "";
     const audioCodec = probe?.audioCodec || "";
     const exceeds720p = isAbove720pResolution(width, height);
-
     if (isMp4 && !exceeds720p) {
-        console.info(`⚡ [UPLOAD VIDEO] uploadId=${uploadId} | MP4 <= 720p (${width || "?"}x${height || "?"}) — отправляем КАК ЕСТЬ без конвертации`);
+        console.info(`⚡ [UPLOAD VIDEO] uploadId=${uploadId} | MP4 <= 720p (${width || "?"}x${height || "?"}) — отправляем КАК ЕСТЬ без конвертации (normalize=${((Date.now() - normStartMs) / 1000).toFixed(2)}s)`);
         return { filePath: inputPath, isTempConverted: false };
     }
-
+    if (isMkv) {
+        console.info(`⚡ [UPLOAD VIDEO] uploadId=${uploadId} | MKV (${width || "?"}x${height || "?"}) — отправляем КАК ЕСТЬ без конвертации (normalize=${((Date.now() - normStartMs) / 1000).toFixed(2)}s)`);
+        return { filePath: inputPath, isTempConverted: false };
+    }
     if (isMp4 && exceeds720p) {
         console.info(`🗜️ [UPLOAD VIDEO] uploadId=${uploadId} | MP4 выше 720p (${width || "?"}x${height || "?"}) — приводим к эталону 720p`);
     }
-
     const outputPath = path.join(tempDir, `web_${uniqueId}.mp4`);
     try {
         const ok = await runEtalonMp4Transcode(inputPath, outputPath, durationSec, width, height, videoCodec, audioCodec, uploadId);
+        console.info(`⏱️ [TIMING normalizeVideoForWeb] uploadId=${uploadId} | converted=${ok} | ${((Date.now() - normStartMs) / 1000).toFixed(2)}s`);
         return ok ? { filePath: outputPath, isTempConverted: true } : { filePath: inputPath, isTempConverted: false };
     } catch (err: any) {
         await fs.unlink(outputPath).catch(() => {});
-        console.error(`❌ [NORMALIZE VIDEO FAILED] uploadId=${uploadId} | codec=${videoCodec || "unknown"} | reason=${err?.message || "ошибка ffmpeg"}`);
+        console.error(`❌ [NORMALIZE VIDEO FAILED] uploadId=${uploadId} | elapsed=${((Date.now() - normStartMs) / 1000).toFixed(2)}s | codec=${videoCodec || "unknown"} | reason=${err?.message || "ошибка ffmpeg"}`);
         return { filePath: inputPath, isTempConverted: false };
     }
 }
-
-async function getMTProtoClient() {
+async function getMTProtoClient(uploadId?: string) {
+    const connectStartMs = Date.now();
     const apiId = Number(process.env.TELEGRAM_API_ID || 0);
     const apiHash = process.env.TELEGRAM_API_HASH || "";
     const stringSession = process.env.TELEGRAM_STRING_SESSION || "";
@@ -322,9 +311,9 @@ async function getMTProtoClient() {
     const client = new TelegramClient(new StringSession(stringSession), apiId, apiHash, { connectionRetries: 5, requestRetries: 5, retryDelay: 1000, useWSS: false, autoReconnect: false, noUpdates: true } as any);
     try { client.setLogLevel("none" as any); } catch {}
     await client.connect();
+    console.info(`⏱️ [TIMING MTProto connect] uploadId=${uploadId || "-"} | ${((Date.now() - connectStartMs) / 1000).toFixed(2)}s`);
     return client;
 }
-
 async function prepareTelegramThumbJpeg(coverBuffer: Buffer, tempDir: string, uniqueId: number, uploadId: string): Promise<string> {
     const rawCoverPath = path.join(tempDir, `cover_raw_${uniqueId}`);
     const jpgThumbPath = path.join(tempDir, `thumb_${uniqueId}.jpg`);
@@ -354,14 +343,13 @@ async function prepareTelegramThumbJpeg(coverBuffer: Buffer, tempDir: string, un
         await fs.unlink(rawCoverPath).catch(() => {});
     }
 }
-
 async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDir: string, uniqueId: number, originalName: string, videoChatId: string, coverBuffer: Buffer | null) {
+    const jobStartMs = Date.now();
     let convertedVideoPath = "", thumbPath = "", mtprotoClient: TelegramClient | null = null, keepAliveTimer: ReturnType<typeof setInterval> | null = null;
     try {
         const normalized = await normalizeVideoForWeb(inputPath, originalName, tempDir, uniqueId, uploadId);
         const finalUploadPath = normalized.filePath;
         if (normalized.isTempConverted) convertedVideoPath = normalized.filePath;
-
         let lastReportedPct = 0.01;
         setUploadProgressState(uploadId, { stage: "sending_telegram", percent: lastReportedPct });
         keepAliveTimer = setInterval(() => {
@@ -371,15 +359,15 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
             lastReportedPct = nextPct;
             setUploadProgressState(uploadId, { stage: "sending_telegram", percent: nextPct });
         }, 600);
-
-        const sendStartMs = Date.now();
-        mtprotoClient = await getMTProtoClient();
+        mtprotoClient = await getMTProtoClient(uploadId);
         const finalDisplayName = normalized.isTempConverted ? originalName.replace(/\.[^/.]+$/, "") + ".mp4" : originalName;
         if (coverBuffer) {
             thumbPath = await prepareTelegramThumbJpeg(coverBuffer, tempDir, uniqueId, uploadId);
         }
+        const entityStartMs = Date.now();
         const targetEntity = await mtprotoClient.getEntity(videoChatId);
-
+        console.info(`⏱️ [TIMING MTProto getEntity] uploadId=${uploadId} | ${((Date.now() - entityStartMs) / 1000).toFixed(2)}s`);
+        const sendStartMs = Date.now();
         const uploadedMessage = await mtprotoClient.sendFile(targetEntity, {
             file: finalUploadPath, caption: `🎬 ${finalDisplayName}`, parseMode: "html", thumb: thumbPath || undefined, forceDocument: true, workers: 4,
             progressCallback: (progress: number) => {
@@ -389,15 +377,14 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
                 setUploadProgressState(uploadId, { stage: "sending_telegram", percent: nextPct });
             },
         } as any);
-
+        const sendElapsedSec = ((Date.now() - sendStartMs) / 1000).toFixed(2);
+        console.info(`⏱️ [TIMING MTProto sendFile] uploadId=${uploadId} | ${sendElapsedSec}s`);
         if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
         await mtprotoClient.disconnect().catch(() => {}); mtprotoClient = null;
-        console.info(`📤 [UPLOAD VIDEO] uploadId=${uploadId} | Отправка в Telegram завершена за ${((Date.now() - sendStartMs) / 1000).toFixed(1)}s`);
-
+        console.info(`📤 [UPLOAD VIDEO] uploadId=${uploadId} | Отправка в Telegram завершена за ${sendElapsedSec}s (bgTotal=${((Date.now() - jobStartMs) / 1000).toFixed(2)}s)`);
         await fs.unlink(inputPath).catch(() => {});
         if (convertedVideoPath) await fs.unlink(convertedVideoPath).catch(() => {});
         if (thumbPath) await fs.unlink(thumbPath).catch(() => {});
-
         const messageId = uploadedMessage.id;
         const postUrl = `https://t.me/uzbekistonovozi_video/${messageId}`;
         setUploadProgressState(uploadId, { stage: "done", percent: 100, result: { success: true, fileId: postUrl, messageId, telegramMessageId: messageId, url: postUrl, name: finalDisplayName } });
@@ -408,35 +395,30 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
         if (convertedVideoPath) await fs.unlink(convertedVideoPath).catch(() => {});
         if (thumbPath) await fs.unlink(thumbPath).catch(() => {});
         const detail = error?.message || String(error || "Ошибка при обработке файла");
-        console.error(`🔥 [UPLOAD VIDEO BG ERROR] uploadId=${uploadId} | detail=${detail}`, error);
+        console.error(`🔥 [UPLOAD VIDEO BG ERROR] uploadId=${uploadId} | elapsed=${((Date.now() - jobStartMs) / 1000).toFixed(2)}s | detail=${detail}`, error);
         setUploadProgressState(uploadId, { stage: "error", percent: 0, detail });
     }
 }
-
 export async function POST(request: NextRequest) {
     let inputPath = "";
     const uploadId = request.headers.get("x-upload-id") || `up_${Date.now()}`;
     try {
         const session = await getServerSession(authOptions);
         if (!session || !session.user || !(session.user as any).id) return NextResponse.json({ error: "Требуется авторизация" }, { status: 401 });
-
         setUploadProgressState(uploadId, { stage: "uploading", percent: 0.01 });
         const formData = await request.formData();
         const file = formData.get("file") as File | null;
         const coverFile = formData.get("cover") as File | null;
         let uploadType = (formData.get("type") as string) || request.headers.get("x-upload-type") || "";
         if (!file) return NextResponse.json({ error: "Файл не передан" }, { status: 400 });
-
         const headerName = request.headers.get("x-file-name");
         let originalName = file.name || "file";
         if (headerName) { try { originalName = decodeURIComponent(headerName); } catch { originalName = headerName; } }
-
         if (!uploadType) {
             if (file.type.startsWith("image/") || originalName.match(/\.(jpg|jpeg|png|webp|avif)$/i)) uploadType = "avatar";
             else if (file.type.startsWith("audio/") || originalName.match(/\.(mp3|wav|wma|flac|aac|m4a)$/i)) uploadType = "audio";
             else uploadType = "video";
         }
-
         if (uploadType === "image" || uploadType === "cover" || uploadType === "avatar" || uploadType === "img") {
             const oldFileId = formData.get("oldFileId") as string | null;
             const buffer = Buffer.from(await file.arrayBuffer());
@@ -448,7 +430,6 @@ export async function POST(request: NextRequest) {
             setUploadProgressState(uploadId, { stage: "done", percent: 100 });
             return NextResponse.json({ success: true, fileId: uploadResponse.fileId, url: uploadResponse.url, name: uploadResponse.name });
         }
-
         if (uploadType === "video") {
             const ext = path.extname(originalName).toLowerCase();
             if (!ALLOWED_VIDEO_EXTENSIONS.includes(ext) || !(!file.type || file.type.startsWith("video/") || file.type === "application/octet-stream")) {
@@ -458,21 +439,19 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: `Файл слишком большой (${(file.size / 1024 / 1024).toFixed(1)} МБ). Максимум для Telegram: ${MAX_VIDEO_SIZE_MB} МБ (2 ГБ)` }, { status: 413 });
             }
         }
-
         const tempDir = os.tmpdir(), uniqueId = Date.now();
         inputPath = path.join(tempDir, `input_${uniqueId}_${originalName.replace(/[^a-zA-Z0-9.-]/g, "_")}`);
+        const writeStartMs = Date.now();
         await pipeline(Readable.fromWeb(file.stream() as any), createWriteStream(inputPath));
-
+        console.info(`⏱️ [TIMING temp write] uploadId=${uploadId} | ${((Date.now() - writeStartMs) / 1000).toFixed(2)}s`);
         const actualStat = await fs.stat(inputPath);
         if (uploadType === "video" && actualStat.size > MAX_VIDEO_BYTES) {
             await fs.unlink(inputPath).catch(() => {});
             return NextResponse.json({ error: `Файл слишком большой (${(actualStat.size / 1024 / 1024).toFixed(1)} МБ). Максимум для Telegram: ${MAX_VIDEO_SIZE_MB} МБ (2 ГБ)` }, { status: 413 });
         }
-
         const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
         const privateChatId = process.env.TELEGRAM_STORAGE_CHAT_ID;
         const videoChatId = process.env.TELEGRAM_VIDEO_CHAT_ID || process.env.TELEGRAM_VIDEO_CHANNEL_ID || "@uzbekistonovozi_video";
-
         if (uploadType === "audio") {
             if (!BOT_TOKEN || !privateChatId) { await fs.unlink(inputPath).catch(() => {}); return NextResponse.json({ error: "Не настроены параметры для аудио" }, { status: 500 }); }
             setUploadProgressState(uploadId, { stage: "sending_telegram", percent: 0.25 });
@@ -494,7 +473,6 @@ export async function POST(request: NextRequest) {
             }
             return NextResponse.json({ error: data.description || "Ошибка загрузки аудио" }, { status: 500 });
         }
-
         if (uploadType === "video") {
             const coverBuffer = coverFile ? Buffer.from(await coverFile.arrayBuffer()) : null;
             const isDirectMp4 = path.extname(originalName).toLowerCase() === ".mp4";
@@ -502,7 +480,6 @@ export async function POST(request: NextRequest) {
             void runVideoBackgroundJob(uploadId, inputPath, tempDir, uniqueId, originalName, videoChatId, coverBuffer);
             return NextResponse.json({ success: true, queued: true, uploadId }, { status: 202 });
         }
-
         await fs.unlink(inputPath).catch(() => {});
         return NextResponse.json({ error: "Неизвестный тип файла" }, { status: 400 });
     } catch (error: any) {

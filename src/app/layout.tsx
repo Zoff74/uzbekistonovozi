@@ -3,9 +3,9 @@ import type { Metadata } from "next";
 import NextAuthSessionProvider from "@/components/SessionProvider";
 import { PlayerProvider } from "@/context/PlayerContext";
 import Player from "@/components/Player";
+import FireworkSessionGuard from "@/components/FireworkSessionGuard";
 // @ts-ignore
 import "./globals.css";
-
 export const metadata: Metadata = {
   title: "Ўзбекистон овози",
   description: "Мусиқий маркетплейс ва платформа",
@@ -27,7 +27,6 @@ export const metadata: Metadata = {
     ],
   },
 };
-
 export default function RootLayout({
   children,
 }: {
@@ -37,6 +36,7 @@ export default function RootLayout({
     <html lang="uz">
       <body className="bg-[#030712] text-white overflow-x-hidden antialiased">
         <NextAuthSessionProvider>
+          <FireworkSessionGuard />
           <PlayerProvider>
             {children}
             <Player />

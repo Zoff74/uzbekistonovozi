@@ -8,15 +8,20 @@ import { ArrowLeft, Upload, Loader2, Film, Image as ImageIcon, CheckCircle2, Ale
 import { tr } from "@/utils/translate";
 import { createVideoAction } from "@/actions/videoActions";
 import { precacheUploadedVideo, revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
-
 function formatPercentComma(value: number): string {
   return Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",");
 }
-
+function isMkvFile(file: File | null): boolean {
+  if (!file) return false;
+  return file.name.toLowerCase().endsWith(".mkv") || file.type === "video/x-matroska";
+}
 function evaluateVideoConversionNeed(file: File | null, durationSec: number, width: number, height: number): boolean {
   if (!file) return false;
   const lowerName = file.name.toLowerCase();
   const isMp4File = lowerName.endsWith(".mp4") || file.type === "video/mp4";
+  if (isMkvFile(file)) {
+    return (width > 0 && width > 1920) || (height > 0 && height > 1080);
+  }
   if (!isMp4File) return true;
   const sizeBytes = file.size || 0;
   const sizeMb = sizeBytes / (1024 * 1024);
@@ -26,7 +31,6 @@ function evaluateVideoConversionNeed(file: File | null, durationSec: number, wid
   const avgBitrateKbps = sizeBytes > 0 && durationSec > 0 ? (sizeBytes * 8) / (durationSec * 1000) : 0;
   return ((sizeMb > 90 || height > 720 || width > 1280) && avgBitrateKbps > 2717) || (durationSec <= 0 && sizeMb >= 180);
 }
-
 export default function NewVideoPage() {
   const router = useRouter();
   const { data: session } = useSession();
@@ -50,9 +54,20 @@ export default function NewVideoPage() {
   const [videoHeight, setVideoHeight] = useState<number>(0);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
-
   const needsConversion = evaluateVideoConversionNeed(videoFile, videoDurationSec, videoWidth, videoHeight);
-
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (loading || isServerProcessing || isSavingToDevice) {
+      document.body.setAttribute("data-video-busy", "true");
+    } else {
+      document.body.removeAttribute("data-video-busy");
+    }
+    window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
+    return () => {
+      document.body.removeAttribute("data-video-busy");
+      window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
+    };
+  }, [loading, isServerProcessing, isSavingToDevice]);
   useEffect(() => {
     if (!loading) {
       setUploadProgress(0);
@@ -66,7 +81,6 @@ export default function NewVideoPage() {
       setDeviceCachePercent(0);
     }
   }, [loading, needsConversion]);
-
   useEffect(() => {
     if (!loading) {
       setDisplayProgress(0);
@@ -87,7 +101,6 @@ export default function NewVideoPage() {
     }, 30);
     return () => clearInterval(timer);
   }, [uploadProgress, displayProgress, loading, isServerProcessing]);
-
   useEffect(() => {
     if (!loading || !isServerProcessing) {
       if (!loading) setDisplayConversionPercent(0);
@@ -108,7 +121,6 @@ export default function NewVideoPage() {
     }, 50);
     return () => clearInterval(timer);
   }, [serverPercent, loading, isServerProcessing, telegramDone]);
-
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (loading) {
@@ -119,9 +131,7 @@ export default function NewVideoPage() {
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [loading]);
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
-
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -151,7 +161,6 @@ export default function NewVideoPage() {
     };
     tempVideo.src = tempUrl;
   };
-
   const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -160,7 +169,6 @@ export default function NewVideoPage() {
     reader.onloadend = () => setCoverPreview(reader.result as string);
     reader.readAsDataURL(file);
   };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!videoFile) {
@@ -185,12 +193,10 @@ export default function NewVideoPage() {
     setUploadProgress(0);
     setDisplayProgress(0);
     setError(null);
-
     const tempCachePromise = precacheUploadedVideo(uploadId, videoFile).catch(() => {});
     let pollTimeout: ReturnType<typeof setTimeout> | null = null;
     let isFinalizing = false;
     let pollStopped = false;
-
     const stopServerPolling = () => {
       pollStopped = true;
       if (pollTimeout) {
@@ -198,7 +204,6 @@ export default function NewVideoPage() {
         pollTimeout = null;
       }
     };
-
     const finalizeVideoCreation = async (uploadResult: { messageId?: number; telegramMessageId?: number; fileId?: string; url?: string }) => {
       if (isFinalizing) return;
       isFinalizing = true;
@@ -247,7 +252,6 @@ export default function NewVideoPage() {
         setLoading(false);
       }
     };
-
     const startServerPolling = () => {
       if (isFinalizing || pollStopped) return;
       setUploadProgress(100);
@@ -284,7 +288,6 @@ export default function NewVideoPage() {
       };
       void tick();
     };
-
     const uploadFormData = new FormData();
     uploadFormData.append("file", videoFile);
     uploadFormData.append("type", "video");
@@ -333,7 +336,6 @@ export default function NewVideoPage() {
     };
     xhr.send(uploadFormData);
   };
-
   const GradientBorder = () => (
     <div
       className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
@@ -346,13 +348,14 @@ export default function NewVideoPage() {
       }}
     />
   );
-
   const formattedServerUploadPercent = formatPercentComma(displayProgress);
   const formattedConversionPercent = formatPercentComma(displayConversionPercent);
   const formattedDevicePercent = formatPercentComma(deviceCachePercent);
   const showBottomConversionCounter = Boolean(loading && isServerProcessing);
   const isActuallyConverting = needsConversion && serverStage === "converting";
-
+  const directPassLabel = isMkvFile(videoFile)
+    ? tr("Тайёр .mkv файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mkv fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mkv файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mkv file verified. Sending to Telegram channel without conversion...")
+    : tr("Тайёр .mp4 файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mp4 fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mp4 файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mp4 file verified. Sending to Telegram channel without conversion...");
   return (
     <div className="min-h-screen bg-neutral-950 text-white p-6 md:p-12 relative font-sans">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -404,7 +407,7 @@ export default function NewVideoPage() {
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видеофайл тез юкланиши учун, видео .mp4 форматида бўлиши керак. Бошқа видео формат, автоматик равишда MP-4 форматига ўтказилади. Конвертация вақт талаб қилади. Конвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun,video .mp4 formatida bo'lishi kerak. Boshqa video format, avtomatik ravishda MP-4 formatiga q'tkaziladi. Konvertasiya vaqt talab qiladi. Konvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, оно должно быть в формате .mp4. При другом формате будет сделано авто-конвертация в МР-4. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 format. If it’s in another format, auto‑conversion will be performed. Do not close the tab during the process.")} *</label>
+            <label className="block text-sm font-medium text-neutral-300 mb-2 whitespace-pre-line">{tr("Видеофайл тез юкланиши учун, видео .mp4 форматида бўлиши керак. Бошқа видео формат, автоматик равишда MP-4 форматига ўтказилади.\nДиққат! Конвертация вақт талаб қилади. Конвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun,video .mp4 formatida bo'lishi kerak. Boshqa video format, avtomatik ravishda MP-4 formatiga q'tkaziladi.\nDiqqat! Konvertasiya vaqt talab qiladi. Konvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, оно должно быть в формате .mp4. При другом формате будет сделано авто-конвертация в МР-4.\nВнимание! Конвертация требует время. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 format. If it’s in another format, auto‑conversion will be performed.\nDo not close the tab during the process.")} *</label>
             <div className="flex items-center gap-4 bg-neutral-950 border border-neutral-800 rounded-xl p-4">
               <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-amber-400 shrink-0"><Film size={20} /></div>
               <div className="flex-1 min-w-0">
@@ -425,7 +428,7 @@ export default function NewVideoPage() {
                     {isServerProcessing
                       ? isActuallyConverting
                         ? tr("Файл текширилди. .mp4 форматига Конвертация қилиш керак...", "Fayl tekshirildi. .mp4 formatiga Konvertatsiya qilish kerak...", "Файл проверен. Необходимо Выполнить конвертацию в формат .mp4...", "File verified. Converting to .mp4...")
-                        : tr("Тайёр .mp4 файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mp4 fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mp4 файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mp4 file verified. Sending to Telegram channel without conversion...")
+                        : directPassLabel
                       : tr("Файл текширилмоқда...", "Fayl tekshirilmoqda...", "Проверка файла...", "Checking the file...")}
                   </span>
                   <span className="font-bold text-amber-400 tabular-nums">{formattedServerUploadPercent}%</span>
@@ -466,7 +469,7 @@ export default function NewVideoPage() {
                 </div>
               )}
               {isServerProcessing && !telegramDone && (
-                <p className="text-[11px] text-amber-300/80 pt-1">{tr("*Диққат! Фақат MP4 файл Конвертациясиз тўғридан-тўғри юборилади. Бошқа форматлар 720p H.264 га келтирилади. Саҳифани ёпманг.", "*Diqqat! Faqat MP4 fayl Konvertasiyasiz to'g'ridan-to'g'ri yuboriladi. Boshqa formatlar 720p H.264 ga keltiriladi. Sahifani yopmang.", "*Внимание! Только MP4 файл отправляется напрямую без перекодирования. Несовместимый формат приводится к 720p H.264. Не закрывайте страницу.", "*Ready MP4 is sent directly without re-encoding. Incompatible formats are converted to 720p H.264. Do not close the page.")}</p>
+                <p className="text-[11px] text-amber-300/80 pt-1">{tr("*Диққат! Фақат MP4 файл Конвертациясиз тўғридан-тўғри юборилади. Бошқа форматлар - 720p H.264 форматига келтирилади. Саҳифани ёпманг.", "*Diqqat! Faqat MP4 fayl Konvertasiyasiz to'g'ridan-to'g'ri yuboriladi. Boshqa formatlar - 720p H.264 formatiga keltiriladi. Sahifani yopmang.", "*Внимание! Только MP4 файл отправляется напрямую без перекодирования. Несовместимый формат приводится к формату 720p H.264. Не закрывайте страницу.", "*Ready MP4 is sent directly without re-encoding. Incompatible formats are converted to 720p H.264. Do not close the page.")}</p>
               )}
             </div>
           )}

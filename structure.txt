@@ -147,6 +147,7 @@
 │   │   ├── CatalogVokalContent.tsx
 │   │   ├── Discussion.tsx
 │   │   ├── FireworkCanvas.tsx
+│   │   ├── FireworkSessionGuard.tsx
 │   │   ├── GenreCategories.tsx
 │   │   ├── Header.tsx
 │   │   ├── HeaderCanvas.tsx

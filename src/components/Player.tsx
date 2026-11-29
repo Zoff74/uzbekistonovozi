@@ -8,21 +8,16 @@ import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Discussion from "@/components/Discussion";
 import { downloadVideoBeforePlayback, revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
-
 const MemoDiscussion = memo(Discussion);
-
 function formatDownloadPercent(value: number): string {
   return `${Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",")}%`;
 }
-
 export default function Player() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const { currentTrack, isPlaying, togglePlay, closePlayer, nextTrack, prevTrack } = usePlayer();
-
   const mediaRef = useRef<HTMLAudioElement | HTMLVideoElement | null>(null);
   const lastTimeUpdateRef = useRef<number>(0);
-
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
@@ -36,11 +31,23 @@ export default function Player() {
   const [deviceDownloadPercent, setDeviceDownloadPercent] = useState<number>(0);
   const [chatReady, setChatReady] = useState<boolean>(false);
   const [resolvedVideoSrc, setResolvedVideoSrc] = useState<string>("");
-
   const isAuthenticated = status === "authenticated" && Boolean(session?.user);
   const trackId = String(currentTrack?._id || currentTrack?.id || "").trim();
   const hasVideo = Boolean(currentTrack?.videoUrl || (currentTrack as any)?.telegramUrl || (currentTrack as any)?.videoFileId);
-
+  const isVideoActive = Boolean(hasVideo && currentTrack && (!isAuthenticated && pathname === "/" ? false : true));
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (isVideoActive && (isPlaying || isReadingFromDevice || isBuffering)) {
+      document.body.setAttribute("data-video-playing", "true");
+    } else {
+      document.body.removeAttribute("data-video-playing");
+    }
+    window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
+    return () => {
+      document.body.removeAttribute("data-video-playing");
+      window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
+    };
+  }, [isVideoActive, isPlaying, isReadingFromDevice, isBuffering]);
   const syncAudioState = useCallback(() => {
     const el = mediaRef.current;
     if (!el) return;
@@ -48,17 +55,14 @@ export default function Player() {
     el.muted = isMuted || effectiveVolume === 0;
     el.volume = effectiveVolume;
   }, [volume, isMuted]);
-
   const handleChatReady = useCallback(() => {
     console.log("💬 [PLAYER] Чат готов (onReady):", { trackId });
     setChatReady(true);
   }, [trackId]);
-
   useEffect(() => {
     let active = true;
     let createdBlobUrl: string | null = null;
     const abortController = new AbortController();
-
     setIsMinimizedVideo(false);
     setStreamError(false);
     setCurrentTime(0);
@@ -68,16 +72,13 @@ export default function Player() {
     setIsReadingFromDevice(Boolean(trackId && hasVideo));
     setChatReady(!hasVideo || !trackId);
     setResolvedVideoSrc("");
-
     console.log("🎬 [PLAYER] Старт эффекта загрузки видео:", { trackId, hasVideo, retryTrigger });
-
     if (!hasVideo || !trackId) {
       return () => {
         active = false;
         abortController.abort();
       };
     }
-
     (async () => {
       try {
         console.log("⬇️ [PLAYER] Проверка локального кэша / загрузка на устройство перед показом:", trackId);
@@ -113,18 +114,15 @@ export default function Player() {
         setStreamError(true);
       }
     })();
-
     return () => {
       active = false;
       abortController.abort();
       revokeLocalVideoUrl(createdBlobUrl);
     };
   }, [trackId, hasVideo, retryTrigger]);
-
   useEffect(() => {
     syncAudioState();
   }, [syncAudioState, resolvedVideoSrc, streamError, retryTrigger]);
-
   useEffect(() => {
     const media = mediaRef.current;
     if (!media || !currentTrack) return;
@@ -161,24 +159,18 @@ export default function Player() {
       media.pause();
     }
   }, [isPlaying, trackId, hasVideo, streamError, retryTrigger, resolvedVideoSrc, chatReady, syncAudioState]);
-
   const handleWaiting = useCallback(() => {
-    setIsBuffering(true);
-  }, []);
-
+    if (!resolvedVideoSrc) setIsBuffering(true);
+  }, [resolvedVideoSrc]);
   const handlePlaying = useCallback(() => {
     syncAudioState();
     setIsBuffering(false);
   }, [syncAudioState]);
-
   const handleCanPlay = useCallback(() => {
     syncAudioState();
     setIsBuffering(false);
-    if (mediaRef.current) {
-      setDuration(mediaRef.current.duration || 0);
-    }
+    if (mediaRef.current) setDuration(mediaRef.current.duration || 0);
   }, [syncAudioState]);
-
   const handleVideoError = useCallback(() => {
     const videoEl = mediaRef.current as HTMLVideoElement | null;
     console.error("🔥 [PLAYER] Ошибка воспроизведения <video>:", {
@@ -192,18 +184,14 @@ export default function Player() {
     setResolvedVideoSrc("");
     setStreamError(true);
   }, [trackId, resolvedVideoSrc]);
-
   if (!currentTrack || (!isAuthenticated && pathname === "/")) return null;
-
   const mediaSrc = hasVideo ? (streamError ? "" : resolvedVideoSrc) : (trackId ? `/api/tracks/stream/${trackId}` : currentTrack.audioUrl);
-
   const formatTime = (time: number) => {
     if (isNaN(time) || time === 0) return "0:00";
     const minutes = Math.floor(time / 60);
     const seconds = Math.floor(time % 60);
     return `${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
   };
-
   const handleTimeUpdate = () => {
     if (!mediaRef.current) return;
     const now = performance.now();
@@ -211,7 +199,6 @@ export default function Player() {
     lastTimeUpdateRef.current = now;
     setCurrentTime(mediaRef.current.currentTime);
   };
-
   const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!mediaRef.current || !duration) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -219,20 +206,17 @@ export default function Player() {
     mediaRef.current.currentTime = newTime;
     setCurrentTime(newTime);
   };
-
   const handleVolumeClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const nextVol = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     setVolume(nextVol);
     if (isMuted && nextVol > 0) setIsMuted(false);
   };
-
   const progressPercent = duration ? (currentTime / duration) * 100 : 0;
   const volumePercent = isMuted ? 0 : volume * 100;
   const showVideoSurface = hasVideo && !streamError && Boolean(resolvedVideoSrc);
   const waitingForChat = hasVideo && !streamError && showVideoSurface && !chatReady;
   const formattedDownloadPercent = formatDownloadPercent(deviceDownloadPercent);
-
   return (
     <>
       {showAudioChatModal && !hasVideo && (
@@ -252,7 +236,6 @@ export default function Player() {
           </div>
         </div>
       )}
-
       {hasVideo ? (
         <div className={isMinimizedVideo ? "fixed bottom-6 right-6 z-50 w-80 bg-neutral-900 border border-neutral-700 rounded-2xl overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.8)]" : "fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-2 sm:p-6"}>
           <div className={isMinimizedVideo ? "flex flex-col w-full bg-neutral-900" : "relative w-full max-w-6xl h-[90vh] bg-neutral-900 border border-neutral-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col lg:flex-row"}>
@@ -267,7 +250,6 @@ export default function Player() {
                     <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{currentTrack.singer}</p>
                   </div>
                 </div>
-
                 <div className="flex items-center gap-2 shrink-0">
                   {!isMinimizedVideo && (
                     <button onClick={() => setIsMinimizedVideo(true)} aria-label={tr("Кичрайтириш", "Kichraytirish", "Свернуть", "Minimize")} className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 transition cursor-pointer border-none flex items-center gap-1 text-xs font-medium"><Minimize2 size={16} /></button>
@@ -275,7 +257,6 @@ export default function Player() {
                   <button onClick={closePlayer} aria-label={tr("Ёпиш", "Yopish", "Закрыть", "Close")} className="p-2 rounded-xl bg-neutral-800 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 transition cursor-pointer border-none"><X size={isMinimizedVideo ? 14 : 18} /></button>
                 </div>
               </div>
-
               <div className={isMinimizedVideo ? "relative aspect-video bg-black flex items-center justify-center overflow-hidden cursor-pointer" : "relative flex-1 bg-black flex items-center justify-center overflow-hidden"} onClick={() => { if (isMinimizedVideo && !streamError) setIsMinimizedVideo(false); }}>
                 {streamError && (
                   <div className="flex flex-col items-center justify-center gap-3 p-4 text-center z-20">
@@ -286,7 +267,6 @@ export default function Player() {
                     </button>
                   </div>
                 )}
-
                 <video
                   ref={mediaRef as React.RefObject<HTMLVideoElement>}
                   src={showVideoSurface && mediaSrc ? mediaSrc : undefined}
@@ -308,7 +288,6 @@ export default function Player() {
                   onEnded={() => nextTrack()}
                   className={showVideoSurface ? (isMinimizedVideo ? "w-full h-full object-cover" : "w-full h-full object-contain cursor-pointer") : "hidden"}
                 />
-
                 {isReadingFromDevice && !streamError && (
                   <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center gap-3 p-4 text-center z-10 pointer-events-none">
                     <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
@@ -324,13 +303,6 @@ export default function Player() {
                     </div>
                   </div>
                 )}
-
-                {isBuffering && !streamError && showVideoSurface && chatReady && !isReadingFromDevice && (
-                  <div className="absolute inset-0 bg-black/50 flex items-center justify-center pointer-events-none z-10">
-                    <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
-                  </div>
-                )}
-
                 {waitingForChat && !isReadingFromDevice && (
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10 pointer-events-none">
                     <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
@@ -340,7 +312,6 @@ export default function Player() {
                   </div>
                 )}
               </div>
-
               {isMinimizedVideo ? (
                 <div className="p-3 bg-neutral-900 flex items-center justify-between border-t border-neutral-800">
                   <div className="truncate pr-2">
@@ -363,7 +334,6 @@ export default function Player() {
                     </div>
                     <span className="text-xs text-neutral-400 w-10">{formatTime(duration)}</span>
                   </div>
-
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <button onClick={prevTrack} aria-label={tr("Олдинги", "Oldingi", "Предыдущий", "Previous")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none"><SkipBack size={20} /></button>
@@ -372,7 +342,6 @@ export default function Player() {
                       </button>
                       <button onClick={nextTrack} aria-label={tr("Кейинги", "Keyingi", "Следующий", "Next")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none"><SkipForward size={20} /></button>
                     </div>
-
                     <div className="flex items-center gap-3">
                       <button onClick={() => setIsMuted(!isMuted)} aria-label={isMuted || volume === 0 ? tr("Овозни ёқиш", "Ovozni yoqish", "Включить звук", "Unmute") : tr("Овозни ўчириш", "Ovozni o'chirish", "Выключить звук", "Mute")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none">
                         {isMuted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -385,7 +354,6 @@ export default function Player() {
                 </div>
               )}
             </div>
-
             {!isMinimizedVideo && (
               <div className="w-full lg:w-96 flex flex-col h-72 lg:h-full p-3 bg-neutral-950">
                 <MemoDiscussion targetId={trackId} targetType="video" onReady={handleChatReady} />
@@ -410,7 +378,6 @@ export default function Player() {
               onEnded={() => nextTrack()}
             />
           )}
-
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-6 w-full">
             <div className="flex items-center gap-3 min-w-[200px]">
               <div className="w-12 h-12 rounded-lg bg-neutral-800 flex-shrink-0 flex items-center justify-center overflow-hidden border border-neutral-800">
@@ -421,35 +388,29 @@ export default function Player() {
                 <p className="text-xs text-neutral-400 truncate">{currentTrack.singer}</p>
               </div>
             </div>
-
             <div className="flex items-center gap-4 flex-1 max-w-2xl">
               <button onClick={prevTrack} aria-label={tr("Олдинги", "Oldingi", "Предыдущий", "Previous")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none p-0"><SkipBack size={20} /></button>
               <button onClick={togglePlay} aria-label={isPlaying ? tr("Пауза", "Pauza", "Пауза", "Pause") : tr("Ижро этиш", "Ijro etish", "Воспроизвести", "Play")} className="p-2.5 rounded-full bg-amber-500 hover:bg-amber-600 text-neutral-950 cursor-pointer transition flex-shrink-0 border-none">
                 {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
               </button>
               <button onClick={nextTrack} aria-label={tr("Кейинги", "Keyingi", "Следующий", "Next")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none p-0"><SkipForward size={20} /></button>
-
               <span className="text-xs text-neutral-400 w-10 text-right">{formatTime(currentTime)}</span>
               <div onClick={handleProgressClick} className="w-full h-2 bg-neutral-700 rounded-full overflow-hidden relative cursor-pointer">
                 <div className="absolute top-0 left-0 bottom-0 bg-amber-500" style={{ width: `${progressPercent}%` }} />
               </div>
               <span className="text-xs text-neutral-400 w-10">{formatTime(duration)}</span>
             </div>
-
             <div className="flex items-center gap-3 min-w-[160px] justify-end">
               <button onClick={() => setShowAudioChatModal(true)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 transition cursor-pointer border-none text-xs font-medium">
                 <MessageSquare size={16} className="text-amber-500" />
                 <span>{tr("Муҳокама", "Muhokama", "Чат", "Chat")}</span>
               </button>
-
               <button onClick={() => setIsMuted(!isMuted)} aria-label={isMuted || volume === 0 ? tr("Овозни ёқиш", "Ovozni yoqish", "Включить звук", "Unmute") : tr("Овозни ўчириш", "Ovozni o'chirish", "Выключить звук", "Mute")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none p-0">
                 {isMuted || volume === 0 ? <VolumeX size={20} /> : <Volume2 size={20} />}
               </button>
-
               <div onClick={handleVolumeClick} className="w-16 sm:w-20 h-2 bg-neutral-700 rounded-full overflow-hidden relative cursor-pointer">
                 <div className="absolute top-0 left-0 bottom-0 bg-amber-500" style={{ width: `${volumePercent}%` }} />
               </div>
-
               <button onClick={closePlayer} aria-label={tr("Ёпиш", "Yopish", "Закрыть", "Close")} className="p-2 rounded-xl bg-neutral-800 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 transition cursor-pointer ml-1 border-none"><X size={18} /></button>
             </div>
           </div>

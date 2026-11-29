@@ -1,4 +1,3 @@
-//src\app\api\upload\progress\[uploadId]\route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { getUploadProgressMap } from "@/app/api/upload/route";
 
@@ -15,7 +14,7 @@ export async function GET(
 
     if (!state) {
         return NextResponse.json({
-            stage: "converting",
+            stage: "sending_telegram",
             percent: 0,
         });
     }
