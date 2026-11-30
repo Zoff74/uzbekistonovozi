@@ -133,7 +133,7 @@ export default function Header() {
                     onClick={() => setIsIjodkorOpen(false)}
                     className="px-4 py-2 text-slate-300 hover:text-[#39FF14] hover:bg-white/5 transition"
                   >
-                    {tr("Матн муаллифлари", "Matn mualliflari", "Авторы текстов", "Lyricists")}
+                    {tr("Қўшиқ Матни муаллифлари", "Qo'shiq Matni mualliflari", "Авторские тексты песен", "Original song lyrics")}
                   </Link>
                   <Link
                     href={getHref("/catalogIjodkorlar?category=composers")}
@@ -187,15 +187,15 @@ export default function Header() {
             </div>
             {/* Тайёр махсулотлар (Десктоп) */}
             <Link href={getHref("/catalogMusic")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayor", "Готовая", "Listen to")}</span>
+              <span>{tr("Таёр", "Tayyor", "Готовая", "Listen to")}</span>
               <span>{tr("Мусиқа", "Musiqa", "Музыка", "Music")}</span>
             </Link>
             <Link href={getHref("/catalogSongs")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayor", "Готовые", "Listen to")}</span>
+              <span>{tr("Таёр", "Tayyor", "Готовые", "Listen to")}</span>
               <span>{tr("Қўшиқ", "Qo'shiq", "Песни", "Songs")}</span>
             </Link>
             <Link href={getHref("/catalogVideos")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayor", "Готовые", "Views")}</span>
+              <span>{tr("Таёр", "Tayyor", "Готовые", "Views")}</span>
               <span>{tr("Клип", "Klip", "Клипы", "Clips")}</span>
             </Link>
             {/* Олди-Сотди бозори. МАРКЕТ для продажи музыкальных инструментов. (Десктоп) */}
@@ -308,11 +308,10 @@ export default function Header() {
                   href="/auth/login"
                   onClick={handleLoginClick}
                   aria-disabled={isLoggingIn}
-                  className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${
-                    isLoggingIn
+                  className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${isLoggingIn
                       ? "pointer-events-none opacity-50 cursor-not-allowed"
                       : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="absolute inset-0 w-full h-full pointer-events-none overflow-hidden">
                     <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#39FF14]/40 to-transparent -translate-x-full group-hover:animate-shimmer" />
@@ -348,9 +347,8 @@ export default function Header() {
               setIsMobileIjodkorOpen(!isMobileIjodkorOpen);
               setIsMobileVokalOpen(false);
             }}
-            className={`bg-white/5 border px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              isMobileIjodkorOpen ? "border-[#39FF14] text-[#39FF14]" : "border-white/10 text-slate-300"
-            }`}
+            className={`bg-white/5 border px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${isMobileIjodkorOpen ? "border-[#39FF14] text-[#39FF14]" : "border-white/10 text-slate-300"
+              }`}
           >
             {tr("Ижодкор", "Ijodkor", "Творцы", "Creators")}
             <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isMobileIjodkorOpen ? "rotate-180 text-[#39FF14]" : ""}`} />
@@ -362,9 +360,8 @@ export default function Header() {
               setIsMobileVokalOpen(!isMobileVokalOpen);
               setIsMobileIjodkorOpen(false);
             }}
-            className={`bg-white/5 border px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              isMobileVokalOpen ? "border-[#39FF14] text-[#39FF14]" : "border-white/10 text-slate-300"
-            }`}
+            className={`bg-white/5 border px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${isMobileVokalOpen ? "border-[#39FF14] text-[#39FF14]" : "border-white/10 text-slate-300"
+              }`}
           >
             {tr("Хонанда / Вокал", "Xonanda / Vokal", "Певец / Вокалист", "Singer / Vocalist")}
             <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isMobileVokalOpen ? "rotate-180 text-[#39FF14]" : ""}`} />
@@ -373,19 +370,19 @@ export default function Header() {
             href={getHref("/catalogMusic")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр мусиқа", "Tayor musiqa", "Готовая музыка", "Ready music")}
+            {tr("Таёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready music")}
           </Link>
           <Link
             href={getHref("/catalogSongs")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр қўшиқ", "Tayor qo'shiq", "Готовые песни", "Ready songs")}
+            {tr("Таёр қўшиқ", "Tayyor qo'shiq", "Готовые песни", "Ready songs")}
           </Link>
           <Link
             href={getHref("/catalogVideos")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр клип", "Tayor klip", "Готовые клипы", "Ready clips")}
+            {tr("Таёр клип", "Tayyor klip", "Готовые клипы", "Ready clips")}
           </Link>
           <Link
             href={getHref("/marketplace")}
@@ -511,7 +508,7 @@ export default function Header() {
                     onClick={() => setAvatarMenuOpen(false)}
                     className="w-full px-4 py-2 text-xs font-bold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 flex items-center gap-2.5 transition"
                   >
-                    <Sparkles className="w-4 h-4" /> {tr("Контент яратиш ва бошқариш", "Kontent yaratish ва boshqarish", "Создать и управлять контентом", "Create and manage content")}
+                    <Sparkles className="w-4 h-4" /> {tr("Контент яратиш ва бошқариш", "Kontent yaratish va boshqarish", "Создать и управлять контентом", "Create and manage content")}
                   </Link>
                 </div>
                 <div className="pt-1 border-t border-white/5">
@@ -544,11 +541,10 @@ export default function Header() {
               href="/auth/login"
               onClick={handleLoginClick}
               aria-disabled={isLoggingIn}
-              className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${
-                isLoggingIn
+              className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${isLoggingIn
                   ? "pointer-events-none opacity-50 cursor-not-allowed"
                   : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
-              }`}
+                }`}
             >
               <div className="absolute inset-0 w-full h-full pointer-events-none overflow-hidden">
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#39FF14]/40 to-transparent -translate-x-full group-hover:animate-shimmer" />

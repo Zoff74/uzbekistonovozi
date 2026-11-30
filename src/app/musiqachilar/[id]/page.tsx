@@ -1,22 +1,19 @@
 "use client";
-
-// src/app/musiqachilar/[id]/page.tsx
-
 import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, User, Phone, Send, Music, Mail, MapPin, Video as VideoIcon } from "lucide-react";
+import { ArrowLeft, User, Phone, Send, Music, MapPin, Video as VideoIcon } from "lucide-react";
 import { tr } from "@/utils/translate";
 import TrackCard from "@/components/TrackCard";
 import VideoCard from "@/components/VideoCard";
-
 interface MusicianProfile {
   _id: string;
   name?: string;
   username?: string;
   image?: string;
   occupation?: string;
+  occupations?: string[];
   instrument?: string;
   instruments?: string[];
   bio?: string;
@@ -26,23 +23,17 @@ interface MusicianProfile {
   email?: string;
   location?: string;
 }
-
 export default function MusicianProfilePage() {
   const params = useParams();
   const id = params?.id as string;
   const { data: session } = useSession();
-
   const [musician, setMusician] = useState<MusicianProfile | null>(null);
   const [tracks, setTracks] = useState<any[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-
   useEffect(() => {
     if (!id) return;
-
     setLoading(true);
-
-    // 1. Загрузка данных профиля
     const fetchUser = fetch(`/api/user/profile?id=${id}`)
       .then((res) => res.json())
       .then((data) => {
@@ -54,19 +45,14 @@ export default function MusicianProfilePage() {
         console.error("Ошибка при загрузке профиля:", err);
         return null;
       });
-
-    // 2. Загрузка треков музыканта
     const fetchTracks = fetch(`/api/tracks?author=${id}`)
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.tracks || []))
       .catch(() => []);
-
-    // 3. Загрузка видео/клипов музыканта
     const fetchVideos = fetch(`/api/videos?author=${id}`)
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.videos || []))
       .catch(() => []);
-
     Promise.all([fetchUser, fetchTracks, fetchVideos])
       .then(([userData, userTracks, userVideos]) => {
         if (userData) {
@@ -77,10 +63,7 @@ export default function MusicianProfilePage() {
       })
       .finally(() => setLoading(false));
   }, [id]);
-
-  // Проверка: является ли текущий залогиненный пользователь владельцем этой страницы
   const isOwner = Boolean(session?.user?.id && id && session.user.id === id);
-
   if (loading) {
     return (
       <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center">
@@ -88,7 +71,6 @@ export default function MusicianProfilePage() {
       </div>
     );
   }
-
   if (!musician) {
     return (
       <div className="min-h-screen bg-[#030712] text-white flex flex-col items-center justify-center p-4">
@@ -104,19 +86,23 @@ export default function MusicianProfilePage() {
       </div>
     );
   }
-
   const displayName = musician.name || musician.username || "Мусиқачи";
   const displayPhone = musician.phone || musician.phoneNumber;
-
-  const userInstruments = musician.instruments && musician.instruments.length > 0 
-    ? musician.instruments 
-    : (musician.instrument ? [musician.instrument] : []);
-
+  const userInstruments =
+    Array.isArray(musician.instruments) && musician.instruments.length > 0
+      ? musician.instruments
+      : musician.instrument
+        ? [musician.instrument]
+        : [];
+  const roleList =
+    Array.isArray(musician.occupations) && musician.occupations.length > 0
+      ? musician.occupations
+      : musician.occupation
+        ? musician.occupation.split(",").map((s) => s.trim()).filter(Boolean)
+        : [tr("Мусиқачи", "Musiqachi", "Музыкант", "Musician")];
   return (
     <div className="min-h-screen bg-[#030712] text-white p-4 sm:p-8 pt-24 font-sans selection:bg-cyan-500 selection:text-black">
       <div className="max-w-5xl mx-auto space-y-8">
-        
-        {/* Кнопка назад */}
         <Link
           href="/catalogMusiqachilar"
           className="inline-flex items-center gap-2 text-xs font-bold text-slate-400 hover:text-cyan-400 transition"
@@ -124,36 +110,26 @@ export default function MusicianProfilePage() {
           <ArrowLeft className="w-4 h-4" />
           {tr("Каталогга қайтиш", "Katalogga qaytish", "Назад в каталог", "Back to catalog")}
         </Link>
-
-        {/* Главная карточка-профиль */}
         <div className="relative rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900/90 via-slate-900/50 to-cyan-950/20 p-6 sm:p-8 backdrop-blur-2xl shadow-2xl overflow-hidden">
           <div className="absolute top-0 right-0 w-64 h-64 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />
-
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 relative z-10">
-            
-            {/* Аватар */}
             <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-2xl bg-slate-800 border-2 border-cyan-500/30 overflow-hidden flex-shrink-0 shadow-lg">
               {musician.image ? (
-                <img
-                  src={musician.image}
-                  alt={displayName}
-                  className="w-full h-full object-cover"
-                />
+                <img src={musician.image} alt={displayName} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-slate-500">
                   <User className="w-16 h-16" />
                 </div>
               )}
             </div>
-
-            {/* Основная информация */}
             <div className="flex-grow text-center sm:text-left space-y-3">
               <div>
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-2">
-                  <span className="inline-block px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-bold uppercase tracking-wider">
-                    {musician.occupation || tr("Мусиқачи", "Musiqachi", "Музыкант", "Musician")}
-                  </span>
-                  
+                  {roleList.map((r, i) => (
+                    <span key={i} className="inline-block px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-bold uppercase tracking-wider">
+                      {r}
+                    </span>
+                  ))}
                   {userInstruments.map((inst, index) => (
                     <span key={index} className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold uppercase tracking-wider">
                       <Music className="w-3 h-3" />
@@ -161,17 +137,14 @@ export default function MusicianProfilePage() {
                     </span>
                   ))}
                 </div>
-
                 <h1 className="text-2xl sm:text-3xl font-black text-white">{displayName}</h1>
               </div>
-
               {musician.location && (
                 <p className="flex items-center justify-center sm:justify-start gap-1.5 text-xs text-slate-400">
                   <MapPin className="w-4 h-4 text-cyan-400" />
                   {musician.location}
                 </p>
               )}
-
               <p className="text-slate-300 text-sm leading-relaxed pt-2 border-t border-white/5">
                 {musician.bio || tr(
                   "Салом! Мен ушбу платформада ўз хизматларимни таклиф қиламан. Ҳамкорлик қилиш ва қўшиқ ёзиш учун мен билан боғланишингиз мумкин.",
@@ -180,8 +153,6 @@ export default function MusicianProfilePage() {
                   "Hello there! I offer my services on this platform. You can contact me to collaborate and record a song."
                 )}
               </p>
-
-              {/* Кнопки связи */}
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-4">
                 {displayPhone && (
                   <a
@@ -192,7 +163,6 @@ export default function MusicianProfilePage() {
                     <span>{displayPhone}</span>
                   </a>
                 )}
-
                 {musician.telegram && (
                   <a
                     href={`https://t.me/${musician.telegram.replace("@", "")}`}
@@ -205,12 +175,9 @@ export default function MusicianProfilePage() {
                   </a>
                 )}
               </div>
-
             </div>
           </div>
         </div>
-
-        {/* Секция Аудиозаписей / Исполнений */}
         {tracks.length > 0 && (
           <div className="space-y-4 pt-4">
             <div className="flex items-center gap-2 border-b border-white/10 pb-3">
@@ -222,7 +189,6 @@ export default function MusicianProfilePage() {
                 {tracks.length}
               </span>
             </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {tracks.map((track) => (
                 <TrackCard key={track._id} track={track} isOwner={isOwner} />
@@ -230,8 +196,6 @@ export default function MusicianProfilePage() {
             </div>
           </div>
         )}
-
-        {/* Секция Видеоклипов / Выступлений */}
         {videos.length > 0 && (
           <div className="space-y-4 pt-4">
             <div className="flex items-center gap-2 border-b border-white/10 pb-3">
@@ -243,7 +207,6 @@ export default function MusicianProfilePage() {
                 {videos.length}
               </span>
             </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {videos.map((video) => (
                 <VideoCard key={video._id} video={video} isOwner={isOwner} />
@@ -251,7 +214,6 @@ export default function MusicianProfilePage() {
             </div>
           </div>
         )}
-
       </div>
     </div>
   );

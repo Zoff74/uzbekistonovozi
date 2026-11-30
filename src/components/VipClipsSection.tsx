@@ -126,7 +126,7 @@ export default function VipClips({ clips, loading, onSelectClip }: VipClipsProps
                 </div>
             ) : (
                 <div className="bg-slate-900/30 border border-white/5 rounded-2xl p-8 text-center text-slate-400">
-                    <p className="text-sm">{tr("Ҳозирча Сизда VIP клиплар мавжуд эмас.", "Hozircha Sizda VIP kliplar mavjud emas.", "У Вас пока нет VIP клипов.", "No VIP clips available yet.")}</p>
+                    <p className="text-sm">{tr("VIP клиплар юкланмоқда", "VIP kliplar yuklanmoqda", "Загружаются VIP клипы.", "VIP clips are loading")}</p>
                 </div>
             )}
 

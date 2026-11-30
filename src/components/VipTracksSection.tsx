@@ -101,7 +101,7 @@ export default function VipTracksSection({
                 </div>
             ) : tracks.length === 0 ? (
                 <div className="text-center py-12 text-slate-500 text-sm border border-white/5 rounded-3xl bg-slate-950/40">
-                    {tr("Ҳозирча Сизда треклар мавжуд эмас!", "Hozircha Sizda treklar mavjud emas!", "У Вас пока нет треков!", "No tracks available yet!")}
+                    {tr("Сабр қилинг, треклар юкланяпти!", "Sabr qiling, treklar yuklanyapti!", "Подождите, загружается список треков!", "Please wait, the list of tracks is loading!")}
                 </div>
             ) : (
                 <div 

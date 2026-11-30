@@ -1,46 +1,64 @@
-// src/app/api/musiqachilar/[id]/route.ts
 import { NextResponse } from "next/server";
 import { Types, Model } from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
 import User from "@/models/User";
 import { Track, ITrack } from "@/models/Track";
 import { Video, IVideo } from "@/models/Video";
-
 interface RouteParams {
   params: Promise<{
     id: string;
   }>;
 }
-
 export async function GET(request: Request, { params }: RouteParams) {
   try {
     await dbConnect();
-    
     const { id } = await params;
-
     if (!Types.ObjectId.isValid(id)) {
       return NextResponse.json({ error: "Invalid ID format" }, { status: 400 });
     }
-
     const musicianRecord: any = await User.findById(id).lean();
     if (!musicianRecord) {
       return NextResponse.json({ error: "Musician not found" }, { status: 404 });
     }
-
     const objectId = new Types.ObjectId(id);
-
     const tracks = await (Track as Model<ITrack>).find({ authorId: objectId }).lean();
     const clips = await (Video as Model<IVideo>).find({ authorId: objectId }).lean();
-
     const totalPlaysCount = tracks.reduce((acc, t: any) => acc + (Number(t.plays) || 0), 0);
-
+    const userInstruments =
+      Array.isArray(musicianRecord.instruments) && musicianRecord.instruments.length > 0
+        ? musicianRecord.instruments
+        : musicianRecord.instrument
+          ? [musicianRecord.instrument]
+          : [];
+    const userInstrumentIds =
+      Array.isArray(musicianRecord.instrumentIds) && musicianRecord.instrumentIds.length > 0
+        ? musicianRecord.instrumentIds
+        : musicianRecord.instrumentId
+          ? [musicianRecord.instrumentId]
+          : [];
+    const userOccupations =
+      Array.isArray(musicianRecord.occupations) && musicianRecord.occupations.length > 0
+        ? musicianRecord.occupations
+        : musicianRecord.occupation
+          ? musicianRecord.occupation.split(",").map((s: string) => s.trim()).filter(Boolean)
+          : [];
+    const roleLabel =
+      userInstruments.length > 0
+        ? userInstruments.join(", ")
+        : userOccupations.length > 0
+          ? userOccupations.join(", ")
+          : musicianRecord.occupation || "Мусиқачи";
     return NextResponse.json({
       musician: {
         _id: musicianRecord._id,
         name: musicianRecord.username,
-        role: musicianRecord.instrument || musicianRecord.occupation || "Мусиқачи",
-        instrument: musicianRecord.instrument,
-        instrumentId: musicianRecord.instrumentId,
+        role: roleLabel,
+        occupation: musicianRecord.occupation || "",
+        occupations: userOccupations,
+        instrument: musicianRecord.instrument || userInstruments[0] || "",
+        instrumentId: musicianRecord.instrumentId || userInstrumentIds[0] || "",
+        instruments: userInstruments,
+        instrumentIds: userInstrumentIds,
         avatar: musicianRecord.image,
         bio: musicianRecord.bio,
         phone: musicianRecord.phoneNumber,

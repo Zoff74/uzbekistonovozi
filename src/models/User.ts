@@ -1,8 +1,8 @@
 import mongoose, { Schema, Document, Model, HydratedDocument, Types } from "mongoose";
-
 export interface IUser extends Document {
     username: string;
     occupation?: string | null;
+    occupations: string[];
     instrument?: string | null;
     instrumentId?: string | null;
     instruments: string[];
@@ -41,10 +41,10 @@ export interface IUser extends Document {
     isFirstReportUsed: boolean;
     isFirstPostGiftUsed: boolean;
     freeCategoriesClaimed: string[];
-    freeTracksCount: number; 
-    freeVideosCount: number; 
-    hasUsedFreeTrack: boolean; // Несгораемый флаг бесплатного трека
-    hasUsedFreeVideo: boolean; // Несгораемый флаг бесплатного видео
+    freeTracksCount: number;
+    freeVideosCount: number;
+    hasUsedFreeTrack: boolean;
+    hasUsedFreeVideo: boolean;
     role: 'user' | 'admin' | 'savdogar';
     dailyViewCount: number;
     lastViewDate?: Date | null;
@@ -60,15 +60,15 @@ export interface IUser extends Document {
     createdAt?: Date;
     updatedAt?: Date;
 }
-
 const userSchema = new Schema<IUser>({
     username: { type: String, required: true, trim: true },
-    occupation: { type: String, required: false, trim: true, default: "", maxlength: 100 },
+    occupation: { type: String, required: false, trim: true, default: "", maxlength: 250 },
+    occupations: { type: [String], required: true, default: [] },
     instrument: { type: String, required: false, trim: true, default: "" },
     instrumentId: { type: String, required: false, trim: true, default: "" },
     instruments: { type: [String], required: true, default: [] },
     instrumentIds: { type: [String], required: true, default: [] },
-    image: { type: String, required: true, default: "/img/avatar.webp", set: (v: string) => (v && v.trim() !== "" ? v : "/img/avatar.webp")},
+    image: { type: String, required: true, default: "/img/avatar.webp", set: (v: string) => (v && v.trim() !== "" ? v : "/img/avatar.webp") },
     imageFileId: { type: String, required: false },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, select: false },
@@ -109,11 +109,11 @@ const userSchema = new Schema<IUser>({
     freeVideosCount: { type: Number, required: true, default: 0 },
     hasUsedFreeTrack: { type: Boolean, required: true, default: false },
     hasUsedFreeVideo: { type: Boolean, required: true, default: false },
-    role: { 
-        type: String, 
-        required: true, 
-        enum: ['user', 'admin', 'savdogar'], 
-        default: 'user' 
+    role: {
+        type: String,
+        required: true,
+        enum: ['user', 'admin', 'savdogar'],
+        default: 'user'
     },
     dailyViewCount: { type: Number, required: true, default: 0 },
     lastViewDate: { type: Date, required: false, default: null },
@@ -127,31 +127,27 @@ const userSchema = new Schema<IUser>({
     followingCount: { type: Number, required: true, default: 0 },
     followersCount: { type: Number, required: true, default: 0 },
 }, { timestamps: true });
-
 userSchema.index({ lastActiveAt: -1 });
 userSchema.index({ createdAt: -1 });
-
+userSchema.index({ occupation: 1 });
+userSchema.index({ instruments: 1 });
+userSchema.index({ instrumentIds: 1 });
 userSchema.virtual('id').get(function (this: HydratedDocument<IUser>) { return this._id.toString(); });
-
 const cleanUsernameTransform = (doc: any, ret: any) => {
     if (ret.username) {
         ret.username = ret.username.replace(/-[a-zA-Z0-9]{4,6}$/, '');
     }
     return ret;
 };
-
-userSchema.set('toJSON', { 
-    virtuals: true, 
-    transform: cleanUsernameTransform 
+userSchema.set('toJSON', {
+    virtuals: true,
+    transform: cleanUsernameTransform
 });
-
-userSchema.set('toObject', { 
-    virtuals: true, 
-    transform: cleanUsernameTransform 
+userSchema.set('toObject', {
+    virtuals: true,
+    transform: cleanUsernameTransform
 });
-
 const User = (mongoose.models && mongoose.models.User)
     ? (mongoose.models.User as Model<IUser>)
     : mongoose.model<IUser>("User", userSchema);
-
 export default User;

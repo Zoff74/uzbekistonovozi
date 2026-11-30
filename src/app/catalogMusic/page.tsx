@@ -64,7 +64,7 @@ export default function CatalogMusicPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
           <Link href="/" className="flex items-center space-x-3">
             <span className="text-base font-black tracking-widest bg-gradient-to-r from-white via-slate-200 to-emerald-400 bg-clip-text text-transparent">
-              {tr("«ЎЗБЕКИСТОН ОВОЗИ»", "«O'ZBEKISTON OVOZI»", "«ГОЛОС УЗБЕКИСТАНА»", "«UZBEKISTAN VOICE»")} — {tr("Таёр мусиқа", "Tayor musiqa", "Готовая музыка", "Ready Music")}
+              {tr("«ЎЗБЕКИСТОН ОВОЗИ»", "«O'ZBEKISTON OVOZI»", "«ГОЛОС УЗБЕКИСТАНА»", "«UZBEKISTAN VOICE»")} — {tr("Таёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready Music")}
             </span>
           </Link>
           <Link href="/" className="text-sm text-slate-400 hover:text-white transition">
@@ -79,7 +79,7 @@ export default function CatalogMusicPage() {
           <div className="flex items-center gap-3">
             <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
             <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-              <Music className="w-6 h-6 text-emerald-400" /> {tr("Таёр мусиқалар каталоги", "Tayor musiqalar katalogi", "Каталог готовой музыки", "Ready Music Catalog")}
+              <Music className="w-6 h-6 text-emerald-400" /> {tr("Таёр мусиқалар каталоги", "Tayyor musiqalar katalogi", "Каталог готовой музыки", "Ready Music Catalog")}
             </h1>
           </div>
         </div>
@@ -95,14 +95,14 @@ export default function CatalogMusicPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {tracks.map((track) => (
-              <div 
+              <div
                 key={track._id}
                 className="group bg-gradient-to-b from-slate-900/50 to-slate-950/85 border border-white/5 hover:border-emerald-500/50 rounded-3xl p-4 transition-all duration-500 flex flex-col justify-between shadow-2xl hover:shadow-[0_0_30px_rgba(16,185,129,0.15)]"
               >
                 <div>
                   <div className="relative aspect-square rounded-2xl overflow-hidden bg-slate-900 mb-4 shadow-xl" onContextMenu={(e) => e.preventDefault()}>
-                    <img 
-                      src={getOptimizedImageUrl(track.cover, 600, 600, 75)} 
+                    <img
+                      src={getOptimizedImageUrl(track.cover, 600, 600, 75)}
                       alt={track.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
@@ -118,12 +118,12 @@ export default function CatalogMusicPage() {
                   <h3 className="font-black text-lg text-white group-hover:text-emerald-400 transition truncate">{track.title}</h3>
                   <p className="text-sm text-slate-400 truncate mt-0.5">{track.singer}</p>
                 </div>
-                
+
                 <div className="mt-4 pt-3 border-t border-white/5 space-y-3">
                   {/* ПРИНУДИТЕЛЬНО ПЕРЕНАПРАВЛЯЕМ НА НАШ STREAM API РОУТ ПО ID ТРЕКА */}
-                  <audio 
-                    src={`/api/tracks/stream/${track._id}`} 
-                    controls 
+                  <audio
+                    src={`/api/tracks/stream/${track._id}`}
+                    controls
                     preload="none"
                     controlsList="nodownload"
                     className="w-full h-9 accent-emerald-500 opacity-90 hover:opacity-100 transition"

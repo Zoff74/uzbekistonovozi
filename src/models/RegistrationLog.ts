@@ -1,6 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
-
-
+//src\models\RegistrationLog.ts
 export interface IRegistrationLog extends Document {
   email: string;
   username: string; // Заменяем displayName и slug

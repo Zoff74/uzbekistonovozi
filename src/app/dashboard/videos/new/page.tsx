@@ -8,13 +8,16 @@ import { ArrowLeft, Upload, Loader2, Film, Image as ImageIcon, CheckCircle2, Ale
 import { tr } from "@/utils/translate";
 import { createVideoAction } from "@/actions/videoActions";
 import { precacheUploadedVideo, revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
+
 function formatPercentComma(value: number): string {
   return Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",");
 }
+
 function isMkvFile(file: File | null): boolean {
   if (!file) return false;
   return file.name.toLowerCase().endsWith(".mkv") || file.type === "video/x-matroska";
 }
+
 function evaluateVideoConversionNeed(file: File | null, durationSec: number, width: number, height: number): boolean {
   if (!file) return false;
   const lowerName = file.name.toLowerCase();
@@ -31,6 +34,7 @@ function evaluateVideoConversionNeed(file: File | null, durationSec: number, wid
   const avgBitrateKbps = sizeBytes > 0 && durationSec > 0 ? (sizeBytes * 8) / (durationSec * 1000) : 0;
   return ((sizeMb > 90 || height > 720 || width > 1280) && avgBitrateKbps > 2717) || (durationSec <= 0 && sizeMb >= 180);
 }
+
 export default function NewVideoPage() {
   const router = useRouter();
   const { data: session } = useSession();
@@ -54,7 +58,9 @@ export default function NewVideoPage() {
   const [videoHeight, setVideoHeight] = useState<number>(0);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
+
   const needsConversion = evaluateVideoConversionNeed(videoFile, videoDurationSec, videoWidth, videoHeight);
+
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (loading || isServerProcessing || isSavingToDevice) {
@@ -68,6 +74,7 @@ export default function NewVideoPage() {
       window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
     };
   }, [loading, isServerProcessing, isSavingToDevice]);
+
   useEffect(() => {
     if (!loading) {
       setUploadProgress(0);
@@ -81,6 +88,7 @@ export default function NewVideoPage() {
       setDeviceCachePercent(0);
     }
   }, [loading, needsConversion]);
+
   useEffect(() => {
     if (!loading) {
       setDisplayProgress(0);
@@ -101,6 +109,7 @@ export default function NewVideoPage() {
     }, 30);
     return () => clearInterval(timer);
   }, [uploadProgress, displayProgress, loading, isServerProcessing]);
+
   useEffect(() => {
     if (!loading || !isServerProcessing) {
       if (!loading) setDisplayConversionPercent(0);
@@ -121,6 +130,7 @@ export default function NewVideoPage() {
     }, 50);
     return () => clearInterval(timer);
   }, [serverPercent, loading, isServerProcessing, telegramDone]);
+
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (loading) {
@@ -131,7 +141,9 @@ export default function NewVideoPage() {
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [loading]);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
+
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -161,6 +173,7 @@ export default function NewVideoPage() {
     };
     tempVideo.src = tempUrl;
   };
+
   const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -169,6 +182,7 @@ export default function NewVideoPage() {
     reader.onloadend = () => setCoverPreview(reader.result as string);
     reader.readAsDataURL(file);
   };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!videoFile) {
@@ -180,8 +194,10 @@ export default function NewVideoPage() {
       setError(tr("Фойдаланувчи авторизациядан ўтмаган", "Foydalanuvchi avtorizatsiyadan o'tmagan", "Пользователь не авторизован", "User not authorized"));
       return;
     }
+
     const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const shouldConvertOnSubmit = evaluateVideoConversionNeed(videoFile, videoDurationSec, videoWidth, videoHeight);
+
     setLoading(true);
     setIsServerProcessing(false);
     setTelegramDone(false);
@@ -193,10 +209,11 @@ export default function NewVideoPage() {
     setUploadProgress(0);
     setDisplayProgress(0);
     setError(null);
-    const tempCachePromise = precacheUploadedVideo(uploadId, videoFile).catch(() => {});
+
     let pollTimeout: ReturnType<typeof setTimeout> | null = null;
     let isFinalizing = false;
     let pollStopped = false;
+
     const stopServerPolling = () => {
       pollStopped = true;
       if (pollTimeout) {
@@ -204,20 +221,23 @@ export default function NewVideoPage() {
         pollTimeout = null;
       }
     };
-    const finalizeVideoCreation = async (uploadResult: { messageId?: number; telegramMessageId?: number; fileId?: string; url?: string }) => {
+
+    const finalizeVideoCreation = async (uploadResult: { messageId?: number; telegramMessageId?: number; fileId?: string; url?: string; name?: string }) => {
       if (isFinalizing) return;
       isFinalizing = true;
       stopServerPolling();
       try {
         const msgId = uploadResult.messageId || uploadResult.telegramMessageId;
         if (!msgId) throw new Error("Сервер не вернул messageId загруженного видео");
+
         setTelegramDone(true);
         setServerPercent(100);
         setDisplayConversionPercent(100);
         setUploadProgress(100);
         setDisplayProgress(100);
         setIsSavingToDevice(true);
-        setDeviceCachePercent(10);
+        setDeviceCachePercent(15);
+
         const generatedTelegramUrl = uploadResult.url || `https://t.me/uzbekistonovozi_video/${msgId}`;
         const result = await createVideoAction({
           title: formData.title,
@@ -229,15 +249,29 @@ export default function NewVideoPage() {
           authorId,
           fileId: uploadResult.fileId || generatedTelegramUrl,
         } as any);
+
         if (!result || !result.success) {
           throw new Error(result?.errorCode || "Server error");
         }
-        setDeviceCachePercent(35);
-        if (result.videoId && videoFile) {
-          await tempCachePromise;
-          setDeviceCachePercent(70);
-          await precacheUploadedVideo(result.videoId, videoFile);
+
+        const createdVideoId = String((result as any).videoId || (result as any)._id || (result as any).id || "").trim();
+        console.info("🆔 [NEW VIDEO] Итоговый ID записи в БД:", { createdVideoId, result });
+
+        setDeviceCachePercent(45);
+
+        const lowerOrig = videoFile.name.toLowerCase();
+        const isDirectStreamable =
+          lowerOrig.endsWith(".mp4") ||
+          lowerOrig.endsWith(".mkv") ||
+          videoFile.type === "video/mp4" ||
+          videoFile.type === "video/x-matroska";
+
+        if (createdVideoId && videoFile && isDirectStreamable) {
+          await precacheUploadedVideo(createdVideoId, videoFile);
+        } else if (!createdVideoId) {
+          console.warn("⚠️ [NEW VIDEO] Не получен createdVideoId — локальное предкэширование пропущено");
         }
+
         setDeviceCachePercent(100);
         await new Promise((r) => setTimeout(r, 250));
         setLoading(false);
@@ -252,6 +286,7 @@ export default function NewVideoPage() {
         setLoading(false);
       }
     };
+
     const startServerPolling = () => {
       if (isFinalizing || pollStopped) return;
       setUploadProgress(100);
@@ -288,10 +323,12 @@ export default function NewVideoPage() {
       };
       void tick();
     };
+
     const uploadFormData = new FormData();
     uploadFormData.append("file", videoFile);
     uploadFormData.append("type", "video");
     if (coverFile) uploadFormData.append("cover", coverFile);
+
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload", true);
     xhr.setRequestHeader("x-upload-id", uploadId);
@@ -336,6 +373,7 @@ export default function NewVideoPage() {
     };
     xhr.send(uploadFormData);
   };
+
   const GradientBorder = () => (
     <div
       className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
@@ -348,14 +386,17 @@ export default function NewVideoPage() {
       }}
     />
   );
+
   const formattedServerUploadPercent = formatPercentComma(displayProgress);
   const formattedConversionPercent = formatPercentComma(displayConversionPercent);
   const formattedDevicePercent = formatPercentComma(deviceCachePercent);
   const showBottomConversionCounter = Boolean(loading && isServerProcessing);
   const isActuallyConverting = needsConversion && serverStage === "converting";
+
   const directPassLabel = isMkvFile(videoFile)
     ? tr("Тайёр .mkv файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mkv fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mkv файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mkv file verified. Sending to Telegram channel without conversion...")
     : tr("Тайёр .mp4 файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mp4 fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mp4 файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mp4 file verified. Sending to Telegram channel without conversion...");
+
   return (
     <div className="min-h-screen bg-neutral-950 text-white p-6 md:p-12 relative font-sans">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -407,7 +448,7 @@ export default function NewVideoPage() {
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2 whitespace-pre-line">{tr("Видеофайл тез юкланиши учун, видео .mp4 форматида бўлиши керак. Бошқа видео формат, автоматик равишда MP-4 форматига ўтказилади.\nДиққат! Конвертация вақт талаб қилади. Конвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun,video .mp4 formatida bo'lishi kerak. Boshqa video format, avtomatik ravishda MP-4 formatiga q'tkaziladi.\nDiqqat! Konvertasiya vaqt talab qiladi. Konvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, оно должно быть в формате .mp4. При другом формате будет сделано авто-конвертация в МР-4.\nВнимание! Конвертация требует время. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 format. If it’s in another format, auto‑conversion will be performed.\nDo not close the tab during the process.")} *</label>
+            <label className="block text-sm font-medium text-neutral-300 mb-2 whitespace-pre-line">{tr("Видеофайл тез юкланиши учун, видео .mp4 700рх форматида юклаш тавсия қилинади.\nБошқа видео формат, автоматик равишда MP-4 форматига ўтказилади.\nДиққат! Конвертация вақт талаб қилади. Конвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun,video .mp4 700рх formatida yuklash tafsiya qilinadi. \nBoshqa video format, avtomatik ravishda MP-4 formatiga q'tkaziladi.\nDiqqat! Konvertasiya vaqt talab qiladi. Konvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, рекомендуем загружать своё видео в формате .mp4 700рх. \nПри другом формате будет сделано авто-конвертация в МР-4.\nВнимание! Конвертация требует время. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 700рх format. \nIf it’s in another format, auto‑conversion will be performed.\nDo not close the tab during the process.")} *</label>
             <div className="flex items-center gap-4 bg-neutral-950 border border-neutral-800 rounded-xl p-4">
               <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-amber-400 shrink-0"><Film size={20} /></div>
               <div className="flex-1 min-w-0">

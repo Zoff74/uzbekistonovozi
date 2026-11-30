@@ -97,6 +97,9 @@
 │   │   │       │   └── [fileId]
 │   │   │       │       └── route.ts
 │   │   │       └── route.ts
+│   │   ├── catalog
+│   │   │   └── [id]
+│   │   │       └── page.tsx
 │   │   ├── catalogIjodkorlar
 │   │   │   └── page.tsx
 │   │   ├── catalogInstrumentalMusic

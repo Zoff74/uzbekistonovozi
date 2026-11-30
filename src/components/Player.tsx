@@ -294,7 +294,7 @@ export default function Player() {
                     <div className="flex flex-col items-center gap-1">
                       <span className="text-xs sm:text-sm font-medium text-emerald-300 flex items-center gap-1.5">
                         <HardDrive size={15} className="text-emerald-400 shrink-0" />
-                        <span>{tr("Кўрсатиш учун қурилмага юкланмоқда...", "Ko'rsatish uchun qurilmaga yuklanmoqda...", "Идёт загрузка для показа...", "Downloading for playback...")}</span>
+                        <span>{tr("Кўрсатишга таёрланмоқда...", "Ko'rsatishga tayorlanmoqda...", "Идёт подготовка к показу...", "Downloading for playback...")}</span>
                       </span>
                       <span className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums">{formattedDownloadPercent}</span>
                     </div>
@@ -307,7 +307,7 @@ export default function Player() {
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10 pointer-events-none">
                     <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
                     <span className="text-xs sm:text-sm font-medium text-emerald-300">
-                      {tr("Сабр қилинг, Видео клип юкланмоқда...", "Sabr qiling, Video yuklanmoqda...", "Загрузка чата, видео запустится после формирования чата...", "Loading chat, video will start after chat is ready...")}
+                      {tr("Сабр қилинг, ижро бошланмоқда...", "Sabr qiling, ijro boshlanmoqda...", "Загрузка чата, видео запустится после формирования чата...", "Loading chat, video will start after chat is ready...")}
                     </span>
                   </div>
                 )}
