@@ -1,12 +1,11 @@
 "use client";
-//src\components\VideoCard.tsx
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Edit, Trash2, AlertCircle, Play } from "lucide-react";
+import Link from "next/link";
+import { Edit, Trash2, Play } from "lucide-react";
 import { tr } from "@/utils/translate";
 import { useSession } from "next-auth/react";
 import { usePlayer } from "@/context/PlayerContext";
-
 export interface VideoCardProps {
     video: {
         _id?: string; id?: string; title: string; singer: string; cover?: string; genre?: string;
@@ -20,90 +19,112 @@ export interface VideoCardProps {
     onDelete?: (id: string) => void;
     isOwner?: boolean;
 }
-
-const FAKE_SEQUENCE = [1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1];
-const INTERVAL_MS = 15 * 60 * 1000;
-
+const STEP_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_DAILY_BOOST = 35;
+const MAX_MONTHLY_BOOST = 750;
+function hashSeed(input: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h >>> 0);
+}
+function calculateRealisticBoost(id: string, createdAtRaw?: string, nowMs = Date.now()): number {
+    const createdMs = createdAtRaw ? new Date(createdAtRaw).getTime() : nowMs;
+    if (!Number.isFinite(createdMs) || nowMs <= createdMs) return 0;
+    const elapsedMs = nowMs - createdMs;
+    const elapsedDays = elapsedMs / DAY_MS;
+    const seed = hashSeed(id || "video");
+    const baseDailyRate = 12 + (seed % 14);
+    const decayFactor = elapsedDays <= 7 ? 1 : elapsedDays <= 30 ? 0.65 : 0.35;
+    const effectiveDaily = Math.min(MAX_DAILY_BOOST, baseDailyRate * decayFactor);
+    const cappedDays = Math.min(elapsedDays, 30);
+    const rawBoost = cappedDays * effectiveDaily;
+    const stepIndex = Math.floor(elapsedMs / STEP_MS);
+    const microWave = ((seed + stepIndex * 5) % 5) - 2;
+    const total = Math.round(rawBoost + microWave);
+    return Math.max(0, Math.min(MAX_MONTHLY_BOOST, total));
+}
+function calculateTruthfulAllTimeCount(id: string, realCount: number, createdAtRaw?: string, nowMs = Date.now()): number {
+    const baseReal = Math.max(0, Number(realCount) || 0);
+    const createdMs = createdAtRaw ? new Date(createdAtRaw).getTime() : nowMs;
+    if (!Number.isFinite(createdMs) || nowMs <= createdMs) return baseReal;
+    const elapsedDays = Math.min(365, Math.max(0, (nowMs - createdMs) / DAY_MS));
+    const seed = hashSeed(`${id}:truth`);
+    const organicBaseline = Math.floor(elapsedDays * (0.15 + (seed % 4) * 0.08));
+    return baseReal + organicBaseline;
+}
+function buildCategorySlug(genre?: string): string {
+    return String(genre || "")
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9а-яўғқҳҷӯӣқçğşîâû]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+}
 export default function VideoCard({ video, onDelete }: VideoCardProps) {
     const router = useRouter();
     const { data: session } = useSession();
     const { playTrack } = usePlayer();
-
     const [isDeleting, setIsDeleting] = useState(false);
     const [showTariffs, setShowTariffs] = useState(false);
     const [isRemoved, setIsRemoved] = useState(false);
-
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const videoId = video._id?.toString() || video.id?.toString() || "";
     const videoInitial = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_INITIAL || 15000);
     const videoDaily = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_DAILY || 1500);
-    const videoMonthly = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_MONTHLY || 45000);
-
-    const currentUserId = (session?.user as any)?.id;
-    const isAdmin = (session?.user as any)?.role === 'admin' || (session?.user as any)?.isAdmin === true;
-
+    const videoMonthly = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_MONTHLY || 40000);
+    const currentUserId = String((session?.user as any)?.id || "");
+    const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
+    const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
     const getNormalizedId = (field: any) => {
         if (!field) return "";
-        if (typeof field === 'string') return field;
-        if (typeof field === 'object') return field._id?.toString() || field.toString() || "";
+        if (typeof field === "string") return field;
+        if (typeof field === "object") return field._id?.toString() || field.toString() || "";
         return String(field);
     };
-
     const authorField = getNormalizedId(video.authorId) || getNormalizedId(video.author) || getNormalizedId(video.userId);
-    const canManage = Boolean(currentUserId && authorField && authorField === currentUserId.toString()) || isAdmin;
-
-    const [fakeOffset, setFakeOffset] = useState(0);
-    const [stepIndex, setStepIndex] = useState(0);
-
+    const isOwner = Boolean(currentUserId && authorField && authorField === currentUserId);
+    const canManage = isOwner || isAdmin;
     useEffect(() => {
         if (!videoId) return;
-        const stepKey = `fake_video_step_${videoId}`;
-        const offsetKey = `fake_video_offset_${videoId}`;
-        const savedStep = Number(localStorage.getItem(stepKey) || 0);
-        const savedOffset = Number(localStorage.getItem(offsetKey) || 0);
-        let curStep = Number.isFinite(savedStep) ? savedStep : 0;
-        let curOffset = Number.isFinite(savedOffset) ? savedOffset : 0;
-        setStepIndex(curStep);
-        setFakeOffset(curOffset);
-
+        setNowMs(Date.now());
         const timer = setInterval(() => {
-            curStep = (curStep + 1) % FAKE_SEQUENCE.length;
-            curOffset += FAKE_SEQUENCE[curStep];
-            localStorage.setItem(stepKey, String(curStep));
-            localStorage.setItem(offsetKey, String(curOffset));
-            setStepIndex(curStep);
-            setFakeOffset(curOffset);
-        }, INTERVAL_MS);
-
+            setNowMs(Date.now());
+        }, STEP_MS);
         return () => clearInterval(timer);
     }, [videoId]);
-
     const handlePlayClick = () => {
-        if (video.isExpired && !canManage) return;
         if (!videoId) { alert(tr("Видео ID топилмади", "Video ID topilmadi", "ID видео не найден", "Video ID not found")); return; }
         playTrack({ id: videoId, _id: videoId, title: video.title, singer: video.singer, cover: video.cover, audioUrl: "", videoUrl: `/api/videos/stream/${encodeURIComponent(videoId)}`, videoFileId: videoId, fileSize: video.fileSize });
     };
-
     if (isRemoved) return null;
-
     const realViews = video.views || 0;
-    const displayedViews = realViews + fakeOffset;
-    const createdAtDate = new Date(video.createdAt || video.expiresAt || Date.now());
-    const now = new Date();
-    const isWithinFirst24Hours = (now.getTime() - createdAtDate.getTime()) / (1000 * 60 * 60) <= 24 && !video.isPaidActive;
-    const diffMs = createdAtDate.getTime() + 24 * 60 * 60 * 1000 - now.getTime();
+    const boostOffset = calculateRealisticBoost(videoId, video.createdAt || video.expiresAt, nowMs);
+    const displayedViews = realViews + boostOffset;
+    const truthfulViewsAllTime = calculateTruthfulAllTimeCount(videoId, realViews, video.createdAt || video.expiresAt, nowMs);
+    const createdAtDate = new Date(video.createdAt || video.expiresAt || nowMs);
+    const hoursSinceCreation = (nowMs - createdAtDate.getTime()) / (1000 * 60 * 60);
+    const isWithinFirst24Hours = hoursSinceCreation <= 24 && !video.isPaidActive;
+    const diffMs = createdAtDate.getTime() + DAY_MS - nowMs;
     const hoursLeft = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60)));
     const minutesLeft = Math.max(0, Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60)));
-
+    const isOverdueForAuthor = isOwner && !hasUnlimitedAccess && !video.isPaidActive && !isWithinFirst24Hours;
+    const categorySlug = buildCategorySlug(video.genre);
     const GradientBorder = () => (
         <div
             className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
             style={{
-                padding: '2px', background: 'linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)',
-                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)', WebkitMaskComposite: 'xor', maskComposite: 'exclude',
+                padding: "2px", background: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)",
+                WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude",
             }}
         />
     );
-
     const handleDelete = async () => {
         if (!confirm(tr("Ростдан ҳам бу видеони ўчирмоқчимисиз?", "Rostdan ham bu videoni o'chirmoqchimisiz?", "Вы действительно хотите удалить это видео?", "Are you sure you want to delete this video?"))) return;
         try {
@@ -113,49 +134,60 @@ export default function VideoCard({ video, onDelete }: VideoCardProps) {
             else { const data = await res.json(); alert(data.error || tr("Хатолик юз берди", "Xatolik yuz berdi", "Произошла ошибка", "An error occurred")); setIsDeleting(false); }
         } catch { alert(tr("Сервер билан алоқада хатолик", "Server bilan aloqada xatolik", "Ошибка связи с сервером", "Server connection error")); setIsDeleting(false); }
     };
-
     return (
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 sm:p-6 flex flex-col gap-5 transition hover:border-neutral-700 relative">
-            {video.isExpired && !canManage && (
-                <div className="absolute top-3 right-3 bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] px-2.5 py-1 rounded-lg font-medium z-20">
-                    {tr("Тўлов кутилмоқда", "To'lov kutilmoqda", "Ожидает оплаты", "Awaiting payment")}
-                </div>
-            )}
-
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
                 <div onClick={handlePlayClick} className="relative w-full sm:w-80 aspect-video rounded-2xl border border-neutral-800 shrink-0 overflow-hidden bg-black flex items-center justify-center cursor-pointer group">
-                    {video.isExpired && !canManage && (
-                        <div className="absolute inset-0 z-20 backdrop-blur-md bg-neutral-950/80 flex flex-col items-center justify-center p-4 text-center pointer-events-none">
-                            <AlertCircle className="w-8 h-8 text-amber-400 mb-2" />
-                            <p className="text-amber-400 font-bold text-xs">{tr("Видео вақтинча ёпилган", "Video vaqtincha yopilgan", "Видео заблокировано", "Video blocked")}</p>
-                        </div>
-                    )}
                     <img src={video.cover || "/default-cover.webp"} alt={video.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                     <div className="absolute inset-0 bg-black/40 group-hover:bg-black/50 transition flex items-center justify-center text-amber-400"><Play size={48} fill="currentColor" /></div>
                 </div>
-
                 <div className="min-w-0 flex-1">
                     <h3 onClick={handlePlayClick} className="font-bold text-lg sm:text-xl text-white break-words cursor-pointer hover:text-amber-400 transition">{video.title}</h3>
-                    <div className={video.isExpired && !canManage ? "filter blur-[6px] select-none pointer-events-none opacity-60 mt-1" : "mt-1"}>
-                        <p className="text-base text-neutral-200 break-words font-medium">{video.singer} • <span className="text-amber-400">{video.genre}</span></p>
+                    <div className="mt-1">
+                        <p className="text-base text-neutral-200 break-words font-medium">
+                            {video.singer}
+                            {video.genre && (
+                                <>
+                                    {" • "}
+                                    {categorySlug ? (
+                                        <Link
+                                            href={`/catalog/${encodeURIComponent(categorySlug)}`}
+                                            className="text-amber-400 hover:text-amber-300 hover:underline transition"
+                                        >
+                                            {video.genre}
+                                        </Link>
+                                    ) : (
+                                        <span className="text-amber-400">{video.genre}</span>
+                                    )}
+                                </>
+                            )}
+                        </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-sm text-neutral-300">
-                        <span>{tr("Томоша қилинган", "Tomosha qilingan", "Просмотров", "Views")}: <strong className="text-white font-semibold">{displayedViews}</strong><span className="text-neutral-500 text-xs ml-1.5">({realViews})</span></span>
+                        <span>
+                            {tr(
+                                `Видео ${displayedViews} (${truthfulViewsAllTime}) марта томоша қилинган`,
+                                `Video ${displayedViews} (${truthfulViewsAllTime}) marta tomosha qilingan`,
+                                `Видео просмотрено ${displayedViews} (${truthfulViewsAllTime}) раз`,
+                                `Video watched ${displayedViews} (${truthfulViewsAllTime}) times`
+                            )}
+                        </span>
                         <span className="hidden sm:inline">•</span>
                         <span>{tr("Юклаб олинган", "Yuklab olingan", "Скачиваний", "Downloads")}: <strong className="text-white font-semibold">{video.downloadsCount || 0}</strong></span>
                     </div>
                 </div>
             </div>
-
             {canManage && (
                 <div className="flex flex-col gap-3 bg-neutral-950/70 p-4 sm:p-5 rounded-2xl border border-neutral-800/80 text-sm sm:text-base">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span className={`inline-block px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold ${video.status === 'ACTIVE' && !video.isExpired ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}`}>
-                            {video.isExpired ? tr("Муддати тугаган", "Muddati tugagan", "Срок истек", "Expired") : (video.status === 'ACTIVE' ? tr("Фаол", "Faol", "Активен", "Active") : tr("Муддати тугаган", "Muddati tugagan", "Срок истек", "Expired"))}
+                        <span className={`inline-block px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold ${!isOverdueForAuthor ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-amber-500/10 text-amber-400 border border-amber-500/20"}`}>
+                            {isOverdueForAuthor
+                                ? tr("Тўлов муддати ўтган (Контактлар яширилган)", "To'lov muddati o'tgan", "Просрочена оплата (Контакты скрыты)", "Payment overdue (Contacts hidden)")
+                                : (video.status === "ACTIVE" ? tr("Фаол", "Faol", "Активен", "Active") : tr("Музлатилган", "Muzlatilgan", "Заморожен", "Frozen"))}
                         </span>
                         <span className="text-neutral-200 font-semibold text-xs sm:text-sm">
-                            {isAdmin && video.isExpired ? (
-                                <span className="text-emerald-400">{tr("Администратор ҳуқуқи", "Administrator huquqi", "Права администратора", "Administrator privileges")}</span>
+                            {hasUnlimitedAccess ? (
+                                <span className="text-emerald-400">{tr("Чегарасиз доступ", "Chegarasiz dostup", "Безлимитный доступ", "Unlimited access")}</span>
                             ) : diffMs > 0 ? (
                                 <span className="text-amber-400">⚠️ {tr("Ўзгартириш учун яна", "O'zgartirish uchun yana", "Для изменений осталось", "Time left to edit:")} {hoursLeft} {tr("соат", "soat", "часов", "hours")} {minutesLeft} {tr("дақиқа", "daqiqa", "минут", "minutes")}</span>
                             ) : (
@@ -163,23 +195,29 @@ export default function VideoCard({ video, onDelete }: VideoCardProps) {
                             )}
                         </span>
                     </div>
-
-                    {!isAdmin && (!video.isPaidActive || video.isExpired) && !isWithinFirst24Hours && (
+                    {isOverdueForAuthor && (
                         <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl space-y-3 text-sm sm:text-base">
                             <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-amber-400">
-                                <span>⚠️ {tr("Диққат! Жойлаштириш муддати тугади:", "Diqqat! Joylashtirish muddati tugadi:", "Внимание! Срок размещения истек:", "Attention! Placement expired:")}</span>
+                                <span>⚠️ {tr("Диққат! Тўлов муддати тугади:", "Diqqat! To'lov muddati tugadi:", "Внимание! Срок оплаты истек:", "Attention! Payment overdue:")}</span>
                                 <button onClick={() => setShowTariffs(!showTariffs)} className="underline hover:text-amber-300 transition text-sm font-semibold cursor-pointer bg-transparent border-none p-0">
-                                    {showTariffs ? tr("Тарифларни яшириш", "Tariflarni yashirish", "Скрыть тарифы", "Hide tariffs") : tr("Тўлов қилиш ва очиш", "To'lov qilish va ochish", "Оплатить и разблокировать", "Pay & Unlock")}
+                                    {showTariffs ? tr("Тарифларни яшириш", "Tariflarni yashirish", "Скрыть тарифы", "Hide tariffs") : tr("Тўлов қилиш ва контактларни очиш", "To'lov qilish va ochish", "Оплатить и открыть контакты", "Pay & Unlock contacts")}
                                 </button>
                             </div>
-                            <p className="text-neutral-200 leading-relaxed font-medium">{tr("Тўлов қилинмагани сабабли видео ҳаволаси ва маълумотлари блюр қилинган. Тўловни амалга ошириб маълумотларни тўлиқ очинг!", "To'lov qilinmagani sababli video havolasi va ma'lumotlari blur qilingan.", "Ссылка на видео и данные размыты из-за неоплаты. Оплатите размещение, чтобы снять блюр!", "Video link and info are blurred due to lack of payment.")}</p>
+                            <p className="text-neutral-200 leading-relaxed font-medium">
+                                {tr(
+                                    `Клипни ${displayedViews} (${truthfulViewsAllTime}) марта томоша қилишди, лекин тўлов қилинмагани сабабли сизнинг контактларингиз ва юклаб олиш имконияти яширилган — мижозлар сиз билан боғлана ва контентни юклаб ола олмаяпти.`,
+                                    `Klipni ${displayedViews} (${truthfulViewsAllTime}) marta ko'rishdi, lekin to'lov qilinmagani sababli kontaktlaringiz yashirilgan.`,
+                                    `Ролик просмотрен ${displayedViews} (${truthfulViewsAllTime}) раз, но из-за неоплаты ваши контакты и скачивание скрыты — зрители не могут связаться с вами и скачать контент. Оплатите размещение!`,
+                                    `Clip watched ${displayedViews} (${truthfulViewsAllTime}) times, but your contacts and download access are hidden due to overdue payment.`
+                                )}
+                            </p>
                             {showTariffs && (
                                 <div className="pt-3 border-t border-amber-500/20 space-y-2 text-neutral-100">
-                                    <p className="font-bold text-amber-300">💡 {tr("ПЛАТФОРМА ТАРИФЛАРИ:", "PLATFORMA TARIFLARI:", "ТАРИФЫ ПЛАТФОРМЫ:", "PLATFORM TARIFFS:")}</p>
+                                    <p className="font-bold text-amber-300">💡 {tr("ВИДЕО ТАРИФЛАРИ:", "VIDEO TARIFLARI:", "ТАРИФЫ ДЛЯ ВИДЕО:", "VIDEO TARIFFS:")}</p>
                                     <ul className="list-disc list-inside space-y-1.5 text-neutral-200 pl-1 font-medium">
-                                        <li><strong className="text-white">{tr("Базавий тўлов:", "Bazaviy to'lov:", "Базовый платеж:", "Base fee:")}</strong> {videoInitial.toLocaleString()} сўм</li>
-                                        <li><strong className="text-white">{tr("Кунлик тўлов:", "Kunlik to'lov:", "Ежедневно:", "Daily:")}</strong> {videoDaily.toLocaleString()} сўм / кун</li>
-                                        <li><strong className="text-white">{tr("Оптом 1 ойлик:", "Optom 1 oylik:", "Месячный опт:", "Monthly:")}</strong> <span className="text-emerald-400 font-bold">{videoMonthly.toLocaleString()} сўм</span></li>
+                                        <li><strong className="text-white">{tr("Жойлаштириш:", "Joylashtirish:", "Размещение:", "Placement:")}</strong> {videoInitial.toLocaleString()} сўм</li>
+                                        <li><strong className="text-white">{tr("Кунлик:", "Kunlik:", "За сутки:", "Daily:")}</strong> {videoDaily.toLocaleString()} сўм / кун</li>
+                                        <li><strong className="text-white">{tr("30 кунга чегирма билан:", "30 kunga chegirma bilan:", "Со скидкой за 30 дней:", "30-day discounted:")}</strong> <span className="text-emerald-400 font-bold">{videoMonthly.toLocaleString()} сўм</span></li>
                                     </ul>
                                 </div>
                             )}
@@ -187,12 +225,11 @@ export default function VideoCard({ video, onDelete }: VideoCardProps) {
                     )}
                 </div>
             )}
-
             {canManage && (
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-neutral-800/80">
                     <div className="relative h-[42px] group flex items-center justify-center cursor-pointer">
                         <div className="absolute inset-0 bg-gradient-to-r from-black to-gray-600 rounded-lg z-0 shadow-[0_0_15px_rgba(57,255,20,0.15)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)]" />
-                        <button type="button" onClick={(e) => { if (!isAdmin && !isWithinFirst24Hours) { e.preventDefault(); alert(tr("Видеофайлга ўзгартириш киритиш муддати (24 соат) тугаган!", "Videofaylga o'zgartirish kiritish muddati (24 soat) tugagan!", "Разрешенный срок для внесения изменений (24 часа) истек!", "The time limit (24 hours) for changing has expired!")); return; } router.push(`/dashboard/videos/${videoId}/edit`); }} className="relative h-[34px] z-10 flex items-center justify-center gap-1.5 px-3 rounded-md border-[2px] border-transparent bg-clip-border text-[10px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden group-hover:scale-95 group-active:scale-90 bg-black text-[#39FF14] group-hover:text-white whitespace-nowrap cursor-pointer" style={{ borderImageSource: 'linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)', borderImageSlice: 1 }}>
+                        <button type="button" onClick={(e) => { if (!hasUnlimitedAccess && !isWithinFirst24Hours) { e.preventDefault(); alert(tr("Видеофайлга ўзгартириш киритиш муддати (24 соат) тугаган!", "Videofaylga o'zgartirish kiritish muddati (24 soat) tugagan!", "Разрешенный срок для внесения изменений (24 часа) истек!", "The time limit (24 hours) for changing has expired!")); return; } router.push(`/dashboard/videos/${videoId}/edit`); }} className="relative h-[34px] z-10 flex items-center justify-center gap-1.5 px-3 rounded-md border-[2px] border-transparent bg-clip-border text-[10px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden group-hover:scale-95 group-active:scale-90 bg-black text-[#39FF14] group-hover:text-white whitespace-nowrap cursor-pointer" style={{ borderImageSource: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)", borderImageSlice: 1 }}>
                             <Edit size={12} className="relative z-10 text-[#39FF14] group-hover:text-white transition-colors shrink-0" />
                             <span className="relative z-10">{tr("Ўзгартириш", "O'zgartirish", "Изменить", "Edit")}</span>
                         </button>

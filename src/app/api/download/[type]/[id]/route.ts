@@ -15,6 +15,29 @@ import { StringSession } from "telegram/sessions";
 import bigInt from "big-integer";
 
 const g = globalThis as any;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function getUnlimitedIds(): string[] {
+    return String(process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+function isUnlimitedUser(userDoc: any, userId: string): boolean {
+    if (!userDoc && !userId) return false;
+    if (userDoc?.role === "admin" || userDoc?.isAdmin === true) return true;
+    const unlimitedIds = getUnlimitedIds();
+    const idStr = String(userId || userDoc?._id || "");
+    return Boolean(idStr && unlimitedIds.includes(idStr));
+}
+
+function isContentOverdue(item: any, nowMs: number): boolean {
+    if (!item || item.isPaidActive === true) return false;
+    const createdMs = item.createdAt ? new Date(item.createdAt).getTime() : 0;
+    if (!Number.isFinite(createdMs) || createdMs <= 0) return false;
+    return nowMs - createdMs > DAY_MS;
+}
 
 async function getDownloadTelegramClient(): Promise<TelegramClient> {
     if (g.__tgSharedVideoClient && g.__tgSharedVideoClient.connected) {
@@ -75,7 +98,7 @@ export async function GET(
         }
 
         const session = await getServerSession(authOptions);
-        const userId = (session?.user as any)?.id;
+        const userId = String((session?.user as any)?.id || "");
         if (!userId) {
             return NextResponse.json({ success: false, message: "Требуется авторизация" }, { status: 401 });
         }
@@ -95,17 +118,33 @@ export async function GET(
             return NextResponse.json({ success: false, message: "Файл не найден" }, { status: 404 });
         }
 
-        // Проверка прав на скачивание: админ, автор или подтвержденная покупка
-        const isAdmin = currentUser.role === "admin";
-        const authorId = item.authorId?._id?.toString() || item.authorId?.toString() || item.userId?.toString();
-        const isAuthor = authorId === userId.toString();
+        const authorId = String(item.authorId?._id || item.authorId || item.userId || "");
+        const authorUser = authorId
+            ? (authorId === userId ? currentUser : await (User as any).findById(authorId).lean().catch(() => null))
+            : null;
+
+        const isCurrentUserUnlimited = isUnlimitedUser(currentUser, userId);
+        const isAuthorUnlimited = isUnlimitedUser(authorUser, authorId);
+        const isAuthor = Boolean(authorId && authorId === userId);
+        const isOverdue = isContentOverdue(item, Date.now());
+
+        if (!isCurrentUserUnlimited && !isAuthorUnlimited && isOverdue) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message:
+                        "Скачивание временно недоступно: срок оплаты размещения истек (Тўлов муддати ўтганлиги сабабли юклаб олиш вақтинча ёпиқ)",
+                },
+                { status: 402 }
+            );
+        }
 
         const purchasedList: any[] = type === "video"
             ? (currentUser.purchasedVideos || [])
             : (currentUser.purchasedTracks || []);
         const hasPurchased = purchasedList.some((pid: any) => pid?.toString() === id.toString());
 
-        if (!isAdmin && !isAuthor && !hasPurchased) {
+        if (!isCurrentUserUnlimited && !isAuthor && !hasPurchased) {
             return NextResponse.json(
                 { success: false, message: "Требуется оплата для скачивания оригинала" },
                 { status: 402 }

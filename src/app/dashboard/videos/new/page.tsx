@@ -9,6 +9,13 @@ import { tr } from "@/utils/translate";
 import { createVideoAction } from "@/actions/videoActions";
 import { precacheUploadedVideo, revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
 
+interface CategoryItem {
+  _id: string;
+  name: string;
+  slug?: string;
+  icon?: string;
+}
+
 function formatPercentComma(value: number): string {
   return Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",");
 }
@@ -50,6 +57,9 @@ export default function NewVideoPage() {
   const [displayConversionPercent, setDisplayConversionPercent] = useState<number>(0);
   const [successModal, setSuccessModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
+  const [isCustomGenre, setIsCustomGenre] = useState<boolean>(false);
   const [formData, setFormData] = useState({ title: "", singer: "", genre: "" });
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoDuration, setVideoDuration] = useState<string>("0:00");
@@ -60,6 +70,21 @@ export default function NewVideoPage() {
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
 
   const needsConversion = evaluateVideoConversionNeed(videoFile, videoDurationSec, videoWidth, videoHeight);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/categories", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data) ? data : Array.isArray(data?.categories) ? data.categories : [];
+        setCategories(list);
+      })
+      .catch((err) => console.error("Ошибка загрузки категорий:", err));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -144,6 +169,20 @@ export default function NewVideoPage() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
+  const handleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    if (val === "__custom__") {
+      setIsCustomGenre(true);
+      setSelectedCategoryId("");
+      setFormData((prev) => ({ ...prev, genre: "" }));
+      return;
+    }
+    setIsCustomGenre(false);
+    setSelectedCategoryId(val);
+    const chosen = categories.find((c) => c._id === val);
+    setFormData((prev) => ({ ...prev, genre: chosen ? chosen.name : "" }));
+  };
+
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -195,6 +234,11 @@ export default function NewVideoPage() {
       return;
     }
 
+    const chosenCategory = !isCustomGenre && selectedCategoryId
+      ? categories.find((c) => c._id === selectedCategoryId)
+      : undefined;
+    const resolvedGenre = (chosenCategory?.name || formData.genre || "").trim();
+
     const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const shouldConvertOnSubmit = evaluateVideoConversionNeed(videoFile, videoDurationSec, videoWidth, videoHeight);
 
@@ -242,7 +286,9 @@ export default function NewVideoPage() {
         const result = await createVideoAction({
           title: formData.title,
           singer: formData.singer,
-          genre: formData.genre,
+          genre: resolvedGenre,
+          categoryId: chosenCategory?._id,
+          categorySlug: chosenCategory?.slug,
           duration: videoDuration,
           cover: coverPreview || "/default-cover.webp",
           telegramUrl: generatedTelegramUrl,
@@ -428,9 +474,39 @@ export default function NewVideoPage() {
             <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Ижрочи / Хонанда", "Ijrochi / Xonanda", "Исполнитель / Певец", "Singer")} *</label>
             <input type="text" name="singer" required disabled={loading} placeholder={tr("Фарруҳ Закиров", "Farruh Zakirov", "Фаррух Закиров", "Farruh Zakirov")} value={formData.singer} onChange={handleChange} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Жанр", "Janr", "Жанр", "Genre")}</label>
-            <input type="text" name="genre" disabled={loading} placeholder={tr("Масалан: Live, Clip", "Masalan: Live, Clip", "Например: Live, Clip", "Example: Live, Clip")} value={formData.genre} onChange={handleChange} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" />
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-neutral-300">{tr("Жанр / Категория", "Janr / Kategoriya", "Жанр / Категория", "Genre / Category")}</label>
+            {categories.length > 0 && (
+              <select
+                value={isCustomGenre ? "__custom__" : selectedCategoryId}
+                onChange={handleCategoryChange}
+                disabled={loading}
+                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-amber-400 transition disabled:opacity-50"
+              >
+                <option value="">
+                  {tr("Категорияни танланг", "Kategoriyani tanlang", "Выберите категорию", "Select category")}
+                </option>
+                {categories.map((cat) => (
+                  <option key={cat._id} value={cat._id}>
+                    {cat.name}
+                  </option>
+                ))}
+                <option value="__custom__">
+                  {tr("Бошқа жанр...", "Boshqa janr...", "Другой жанр...", "Other genre...")}
+                </option>
+              </select>
+            )}
+            {(isCustomGenre || categories.length === 0) && (
+              <input
+                type="text"
+                name="genre"
+                disabled={loading}
+                placeholder={tr("Масалан: Live, Clip", "Masalan: Live, Clip", "Например: Live, Clip", "Example: Live, Clip")}
+                value={formData.genre}
+                onChange={handleChange}
+                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50"
+              />
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видео муқоваси (расм)", "Video muqovasi (rasm)", "Обложка видео (изображение)", "Video cover (image)")}</label>

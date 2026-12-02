@@ -1,14 +1,12 @@
-// src/app/api/marketplace/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { toFile } from "@imagekit/nodejs";
 import { dbConnect } from "@/lib/mongoose";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
-import MarketplaceItem from "@/models/MarketplaceItem"; // Модель объявления
+import MarketplaceItem from "@/models/MarketplaceItem";
 import User from "@/models/User";
-
-export const dynamic = 'force-dynamic';
-
-// GET: Получить список всех товаров маркетплейса
+import { getImageKitInstance } from "@/lib/imagekit";
+export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     await dbConnect();
@@ -19,47 +17,86 @@ export async function GET() {
     return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
   }
 }
-
-// POST: Выставить товар на продажу (ДОСТУПНО ВСЕМ АВТОРИЗОВАННЫМ ПОЛЬЗОВАТЕЛЯМ)
 export async function POST(req: NextRequest) {
   try {
     await dbConnect();
     const session = await getServerSession(authOptions);
-
-    // Единственное требование — быть в системе
-    if (!session || !session.user || !session.user.id) {
+    if (!session || !session.user || !(session.user as any).id) {
       return NextResponse.json(
         { success: false, error: "Эълон бериш учун тизимга киришингиз керак." },
         { status: 401 }
       );
     }
-
-    const body = await req.json();
-    const { title, price, currency, image, category, description, phone, telegram } = body;
-
-    if (!title || !price || !image) {
+    const userId = (session.user as any).id;
+    const contentType = req.headers.get("content-type") || "";
+    let title = "";
+    let price = "";
+    let currency = "сўм";
+    let imageUrl = "";
+    let category = "Мусиқа асбоблари";
+    let city = "";
+    let description = "";
+    let phone = "";
+    let telegram = "";
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await req.formData();
+      title = String(formData.get("title") || "").trim();
+      price = String(formData.get("price") || "").trim();
+      currency = String(formData.get("currency") || "сўм").trim();
+      category = String(formData.get("category") || "Мусиқа асбоблари").trim();
+      city = String(formData.get("city") || "").trim();
+      description = String(formData.get("description") || "").trim();
+      phone = String(formData.get("phone") || "").trim();
+      telegram = String(formData.get("telegram") || "").trim();
+      const imageEntry = formData.get("image");
+      if (typeof imageEntry === "string") {
+        imageUrl = imageEntry.trim();
+      } else if (imageEntry && typeof imageEntry === "object" && "arrayBuffer" in imageEntry) {
+        const fileObj = imageEntry as File;
+        const arrayBuffer = await fileObj.arrayBuffer();
+        const buffer = Buffer.from(arrayBuffer);
+        const ik = getImageKitInstance();
+        const uploadFile = await toFile(buffer, fileObj.name || "marketplace-item.webp");
+        const uploaded: any = await ik.files.upload({
+          file: uploadFile,
+          fileName: fileObj.name || "marketplace-item.webp",
+          folder: "/marketplace",
+        });
+        imageUrl = uploaded?.url || "";
+      }
+    } else {
+      const body = await req.json();
+      title = String(body.title || "").trim();
+      price = String(body.price ?? "").trim();
+      currency = String(body.currency || "сўм").trim();
+      category = String(body.category || "Мусиқа асбоблари").trim();
+      city = String(body.city || "").trim();
+      description = String(body.description || "").trim();
+      phone = String(body.phone || "").trim();
+      telegram = String(body.telegram || "").trim();
+      imageUrl = String(body.image || "").trim();
+    }
+    if (!title || !price || !imageUrl) {
       return NextResponse.json(
         { success: false, error: "Илтимос, сифатли сарлавҳа, нарх ва расмни киритинг." },
         { status: 400 }
       );
     }
-
-    const user = await User.findById(session.user.id).lean();
-
+    const user: any = await User.findById(userId).lean();
     const newProduct = await MarketplaceItem.create({
       title,
       price: Number(price),
       currency: currency || "сўм",
-      image,
+      image: imageUrl,
       category: category || "Мусиқа асбоблари",
+      city: city || "Тошкент",
       description: description || "",
       seller: user?.username || session.user.name || "Фойдаланувчи",
-      sellerId: session.user.id,
+      sellerId: userId,
       phone: phone || user?.phoneNumber || "",
       telegram: telegram || user?.telegram || "",
       createdAt: new Date(),
     });
-
     return NextResponse.json({ success: true, product: newProduct });
   } catch (error) {
     console.error("Error posting marketplace item:", error);

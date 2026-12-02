@@ -7,27 +7,45 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
 import { tr } from "@/utils/translate";
 import { revalidatePath } from "next/cache";
 
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+function hasUnlimitedPrivileges(sessionUser: any): boolean {
+    if (!sessionUser) return false;
+    const isAdmin = sessionUser.isAdmin === true || sessionUser.role === "admin";
+    if (isAdmin) return true;
+    const userId = String(sessionUser.id || "");
+    if (!userId) return false;
+    const rawIds = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+    const unlimitedSet = new Set(
+        rawIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+    );
+    return unlimitedSet.has(userId);
+}
+
 // 0. Получение трека
 export async function GET(
     request: Request,
-    { params }: { params: { id: string } }
+    { params }: { params: Promise<{ id: string }> | { id: string } }
 ) {
     try {
         await dbConnect();
-        const { id } = params;
+        const { id } = await params;
 
         const track = await (Track as any).findById(id);
         if (!track) {
-            return NextResponse.json({ 
-                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found") 
+            return NextResponse.json({
+                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found")
             }, { status: 404 });
         }
 
         return NextResponse.json({ success: true, track });
     } catch (error) {
         console.error("Get Track Error:", error);
-        return NextResponse.json({ 
-            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error") 
+        return NextResponse.json({
+            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error")
         }, { status: 500 });
     }
 }
@@ -35,36 +53,36 @@ export async function GET(
 // 1. Удаление трека
 export async function DELETE(
     request: Request,
-    { params }: { params: { id: string } }
+    { params }: { params: Promise<{ id: string }> | { id: string } }
 ) {
     try {
         const session = await getServerSession(authOptions);
-        
+
         if (!session || !session.user) {
-            return NextResponse.json({ 
-                error: tr("Авторизация талаб қилинади", "Avtorizatsiya talab qilinadi", "Требуется авторизация", "Authorization required") 
+            return NextResponse.json({
+                error: tr("Авторизация талаб қилинади", "Avtorizatsiya talab qilinadi", "Требуется авторизация", "Authorization required")
             }, { status: 401 });
         }
 
         await dbConnect();
-        const { id } = params;
+        const { id } = await params;
 
         const track = await (Track as any).findById(id);
         if (!track) {
-            return NextResponse.json({ 
-                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found") 
+            return NextResponse.json({
+                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found")
             }, { status: 404 });
         }
 
-        const userId = (session.user as any).id;
-        const isAdmin = (session.user as any).isAdmin === true || (session.user as any).role === 'admin';
-        
-        const trackAuthor = track.authorId || track.author || track.userId;
-        const isAuthor = trackAuthor && userId && trackAuthor.toString() === userId.toString();
+        const userId = String((session.user as any).id || "");
+        const hasUnlimited = hasUnlimitedPrivileges(session.user);
 
-        if (!isAuthor && !isAdmin) {
-            return NextResponse.json({ 
-                error: tr("Рухсат йўқ", "Ruxsat yo'q", "Доступ запрещен", "Access denied") 
+        const trackAuthor = track.authorId || track.author || track.userId;
+        const isAuthor = Boolean(trackAuthor && userId && trackAuthor.toString() === userId);
+
+        if (!isAuthor && !hasUnlimited) {
+            return NextResponse.json({
+                error: tr("Рухсат йўқ", "Ruxsat yo'q", "Доступ запрещен", "Access denied")
             }, { status: 403 });
         }
 
@@ -113,7 +131,6 @@ export async function DELETE(
         // 3. Удаление из MongoDB
         await (Track as any).findByIdAndDelete(id);
 
-        // Принудительно очищаем кэш каталогов и самого API эндпоинта
         revalidatePath("/");
         revalidatePath("/dashboard");
         revalidatePath("/catalogMusic");
@@ -122,14 +139,14 @@ export async function DELETE(
         revalidatePath("/catalogInstrumentalMusic");
         revalidatePath("/api/tracks");
 
-        return NextResponse.json({ 
-            success: true, 
-            message: tr("Трек ўчирилди", "Trek o'chirildi", "Трек удален", "Track deleted") 
+        return NextResponse.json({
+            success: true,
+            message: tr("Трек ўчирилди", "Trek o'chirildi", "Трек удален", "Track deleted")
         });
     } catch (error) {
         console.error("Delete Track Error:", error);
-        return NextResponse.json({ 
-            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error") 
+        return NextResponse.json({
+            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error")
         }, { status: 500 });
     }
 }
@@ -137,37 +154,37 @@ export async function DELETE(
 // 2. Редактирование / Обновление трека
 export async function PUT(
     request: Request,
-    { params }: { params: { id: string } }
+    { params }: { params: Promise<{ id: string }> | { id: string } }
 ) {
     try {
         const session = await getServerSession(authOptions);
-        
+
         if (!session || !session.user) {
-            return NextResponse.json({ 
-                error: tr("Авторизация талаб қилинади", "Avtorizatsiya talab qilinadi", "Требуется авторизация", "Authorization required") 
+            return NextResponse.json({
+                error: tr("Авторизация талаб қилинади", "Avtorizatsiya talab qilinadi", "Требуется авторизация", "Authorization required")
             }, { status: 401 });
         }
 
         await dbConnect();
-        const { id } = params;
+        const { id } = await params;
         const body = await request.json();
 
         const track = await (Track as any).findById(id);
         if (!track) {
-            return NextResponse.json({ 
-                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found") 
+            return NextResponse.json({
+                error: tr("Трек топилмади", "Trek topilmadi", "Трек не найден", "Track not found")
             }, { status: 404 });
         }
 
-        const userId = (session.user as any).id;
-        const isAdmin = (session.user as any).isAdmin === true || (session.user as any).role === 'admin';
-        
-        const trackAuthor = track.authorId || track.author || track.userId;
-        const isAuthor = trackAuthor && userId && trackAuthor.toString() === userId.toString();
+        const userId = String((session.user as any).id || "");
+        const hasUnlimited = hasUnlimitedPrivileges(session.user);
 
-        if (!isAuthor && !isAdmin) {
-            return NextResponse.json({ 
-                error: tr("Рухсат йўқ", "Ruxsat yo'q", "Доступ запрещен", "Access denied") 
+        const trackAuthor = track.authorId || track.author || track.userId;
+        const isAuthor = Boolean(trackAuthor && userId && trackAuthor.toString() === userId);
+
+        if (!isAuthor && !hasUnlimited) {
+            return NextResponse.json({
+                error: tr("Рухсат йўқ", "Ruxsat yo'q", "Доступ запрещен", "Access denied")
             }, { status: 403 });
         }
 
@@ -184,11 +201,10 @@ export async function PUT(
             } else {
                 const createdAtTime = new Date(track.createdAt || track._id.getTimestamp()).getTime();
                 const now = Date.now();
-                const twentyFourHours = 24 * 60 * 60 * 1000;
 
-                if (now - createdAtTime > twentyFourHours) {
+                if (!hasUnlimited && now - createdAtTime > TWENTY_FOUR_HOURS_MS) {
                     return NextResponse.json(
-                        { error: tr("Аудиофайлни ўзгартириш муддати (24 соат) тугаган!", "Audiofaylni o'zgartirish muddati (24 soat) tugagan!", "Срок изменения аудиофайла (24 часа) истек!", "The time limit (24 hours) for changing the audio file has expired!") }, 
+                        { error: tr("Аудиофайлни ўзгартириш муддати (24 соат) тугаган!", "Audiofaylni o'zgartirish muddati (24 soat) tugagan!", "Срок изменения аудиофайла (24 часа) истек!", "The time limit (24 hours) for changing the audio file has expired!") },
                         { status: 400 }
                     );
                 }
@@ -202,15 +218,15 @@ export async function PUT(
         revalidatePath("/dashboard");
         revalidatePath("/catalogMusic");
 
-        return NextResponse.json({ 
-            success: true, 
-            message: tr("Трек янгиланди", "Trek yangilandi", "Трек обновлен", "Track updated"), 
-            track 
+        return NextResponse.json({
+            success: true,
+            message: tr("Трек янгиланди", "Trek yangilandi", "Трек обновлен", "Track updated"),
+            track
         });
     } catch (error) {
         console.error("Update Track Error:", error);
-        return NextResponse.json({ 
-            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error") 
+        return NextResponse.json({
+            error: tr("Сервер хатолиги", "Server xatoligi", "Ошибка сервера", "Server error")
         }, { status: 500 });
     }
 }

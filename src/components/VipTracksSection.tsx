@@ -1,8 +1,8 @@
 "use client";
 
 // БЛОК - "VIP размещение" src\components\VipTracksSection.tsx
-import React, { useRef, useState } from "react";
-import { Play, Pause, Zap, Lock, CreditCard } from "lucide-react";
+import React, { useRef, useState, useEffect } from "react";
+import { Play, Pause, Zap, Lock, CreditCard, Loader2 } from "lucide-react";
 import { tr } from "@/utils/translate";
 
 interface Track {
@@ -14,8 +14,8 @@ interface Track {
     cover: string;
     audioUrl: string;
     plays: string;
-    price?: number; // Цена трека (если есть)
-    isPurchased?: boolean; // Куплен ли пользователем
+    price?: number;
+    isPurchased?: boolean;
 }
 
 interface RecentReleasesProps {
@@ -37,6 +37,29 @@ export default function VipTracksSection({
 
     const [showPaymentModal, setShowPaymentModal] = useState(false);
     const [pendingTrack, setPendingTrack] = useState<Track | null>(null);
+    const [loadingTrackId, setLoadingTrackId] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const onPlaybackStarted = (e: Event) => {
+            const id = String((e as CustomEvent)?.detail?.id || "");
+            if (id) {
+                setLoadingTrackId((prev) => (prev === id ? null : prev));
+            }
+        };
+        window.addEventListener("media-playback-started", onPlaybackStarted);
+        return () => window.removeEventListener("media-playback-started", onPlaybackStarted);
+    }, []);
+
+    const handlePlayClick = (trackId: string) => {
+        const isAlreadyPlayingThis = currentTrackId === trackId && isPlaying;
+        if (!isAlreadyPlayingThis) {
+            setLoadingTrackId(trackId);
+        } else {
+            setLoadingTrackId(null);
+        }
+        togglePlay(trackId);
+    };
 
     const scrollSlider = (direction: 'left' | 'right') => {
         if (sliderRef.current) {
@@ -51,7 +74,7 @@ export default function VipTracksSection({
     const handleDownloadClick = (e: React.MouseEvent, track: Track) => {
         e.stopPropagation();
 
-        const userHasPaid = track.isPurchased || false; // Заглушка проверки оплаты (false = не куплено)
+        const userHasPaid = track.isPurchased || false;
 
         if (!userHasPaid) {
             setPendingTrack(track);
@@ -59,7 +82,6 @@ export default function VipTracksSection({
             return;
         }
 
-        // Если оплачено — скачиваем оригинал через защищённый роут
         const a = document.createElement("a");
         a.href = `/api/download/track/${track._id}`;
         a.download = `${track.singer} - ${track.title}.mp3`;
@@ -111,6 +133,7 @@ export default function VipTracksSection({
                 >
                     {tracks.map((track) => {
                         const isCurrentThis = currentTrackId === track._id && isPlaying;
+                        const isTrackLoading = loadingTrackId === track._id;
                         return (
                             <div 
                                 key={track._id}
@@ -127,23 +150,30 @@ export default function VipTracksSection({
                                             className="object-cover w-full h-full group-hover:scale-105 transition duration-500 ease-out pointer-events-none"
                                         />
                                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-60" />
+
+                                        {isTrackLoading && (
+                                            <div className="absolute inset-0 z-20 bg-black/65 flex items-center justify-center text-emerald-400">
+                                                <Loader2 className="w-7 h-7 animate-spin" />
+                                            </div>
+                                        )}
                                         
-                                        {/* Метка VIP / Замок */}
-                                        <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 text-[9px] font-bold text-emerald-400 flex items-center gap-0.5">
+                                        <div className="absolute top-2 left-2 z-10 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 text-[9px] font-bold text-emerald-400 flex items-center gap-0.5">
                                             <Lock className="w-2.5 h-2.5" /> VIP
                                         </div>
 
-                                        <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 text-[9px] font-bold text-emerald-400 flex items-center gap-0.5">
+                                        <div className="absolute top-2 right-2 z-10 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 text-[9px] font-bold text-emerald-400 flex items-center gap-0.5">
                                             <Zap className="w-2 h-2" /> {track.plays}
                                         </div>
 
                                         <button 
-                                            onClick={() => togglePlay(track._id)}
-                                            className={`absolute bottom-2.5 right-2.5 w-9 h-9 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center shadow-xl transform transition-all duration-300 hover:scale-110 active:scale-95 ${
-                                                currentTrackId === track._id ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                                            onClick={() => handlePlayClick(track._id)}
+                                            className={`absolute bottom-2.5 right-2.5 z-10 w-9 h-9 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center shadow-xl transform transition-all duration-300 hover:scale-110 active:scale-95 ${
+                                                currentTrackId === track._id || isTrackLoading ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
                                             }`}
                                         >
-                                            {isCurrentThis ? (
+                                            {isTrackLoading ? (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : isCurrentThis ? (
                                                 <Pause className="w-4 h-4 fill-current" />
                                             ) : (
                                                 <Play className="w-4 h-4 fill-current ml-0.5" />
@@ -164,10 +194,10 @@ export default function VipTracksSection({
                                 
                                 <div className="mt-3 pt-2 border-t border-white/5 flex items-center justify-between">
                                     <span 
-                                        onClick={() => togglePlay(track._id)}
+                                        onClick={() => handlePlayClick(track._id)}
                                         className="text-[10px] text-emerald-400 font-semibold cursor-pointer hover:underline flex items-center gap-1"
                                     >
-                                        {isCurrentThis ? (tr("Пауза", "Pauza", "Пауза", "Pause")) : (tr("Тинглаш", "Tinglash", "Слушать", "Listen"))}
+                                        {isTrackLoading ? (tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Loading...")) : isCurrentThis ? (tr("Пауза", "Pauza", "Пауза", "Pause")) : (tr("Тинглаш", "Tinglash", "Слушать", "Listen"))}
                                     </span>
                                     <button
                                         onClick={(e) => handleDownloadClick(e, track)}
@@ -184,7 +214,6 @@ export default function VipTracksSection({
                 </div>
             )}
 
-            {/* МОДАЛЬНОЕ ОКНО ОПЛАТЫ ДЛЯ ТРЕКА */}
             {showPaymentModal && pendingTrack && (
                 <div className="fixed inset-0 bg-black/90 backdrop-blur-lg z-50 flex items-center justify-center p-4 animate-in fade-in">
                     <div className="bg-slate-900 border border-amber-500/30 rounded-3xl max-w-md w-full p-6 shadow-2xl relative space-y-6 text-center">

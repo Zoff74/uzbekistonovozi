@@ -4,8 +4,12 @@ import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
 import { tr } from "@/utils/translate";
-import { Film, Image as ImageIcon, Loader2, Trash2, UploadCloud, Plus } from "lucide-react";
-
+import { Image as ImageIcon, Loader2, Trash2, UploadCloud, Plus } from "lucide-react";
+interface CategoryOption {
+  _id: string;
+  name: string;
+  slug?: string;
+}
 export default function EditVideoPage() {
   const router = useRouter();
   const params = useParams();
@@ -18,6 +22,8 @@ export default function EditVideoPage() {
   const [deleting, setDeleting] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [isCustomGenre, setIsCustomGenre] = useState(false);
   const [formData, setFormData] = useState({
     title: "",
@@ -36,33 +42,64 @@ export default function EditVideoPage() {
   const [canReplaceVideo, setCanReplaceVideo] = useState(true);
   const [timeLeftText, setTimeLeftText] = useState("");
   const isLocked = saving || uploadingCover || uploadingVideo || freezing || deleting;
-  const defaultGenres = ["Клип", "Концерт", "Uzbek Estrada", "Pop", "Dance"];
-
   useEffect(() => {
     if (!id) return;
-    fetch(`/api/videos/${id}`)
-      .then(async (res) => {
+    let active = true;
+    Promise.all([
+      fetch(`/api/videos/${id}`, { cache: "no-store" }).then(async (res) => {
         const contentType = res.headers.get("content-type");
         if (!contentType || !contentType.includes("application/json")) {
           throw new Error(tr("Сервер хатоси:", "Server xatosi:", "Ошибка сервера:", "Server error:") + ` ${res.status} ${res.statusText}`);
         }
         return res.json();
-      })
-      .then((data) => {
+      }),
+      fetch("/api/categories", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : []))
+        .catch(() => []),
+    ])
+      .then(([data, catData]) => {
+        if (!active) return;
+        const rawCats: any[] = Array.isArray(catData)
+          ? catData
+          : Array.isArray(catData?.categories)
+            ? catData.categories
+            : Array.isArray(catData?.data)
+              ? catData.data
+              : [];
+        const normalizedCats: CategoryOption[] = rawCats
+          .filter((c) => c && c._id && c.name)
+          .map((c) => ({
+            _id: String(c._id),
+            name: String(c.name),
+            slug: c.slug ? String(c.slug) : undefined,
+          }));
+        setCategories(normalizedCats);
         const currentVideo = data.video || data.data || data;
-
         if (currentVideo && (currentVideo._id || currentVideo.id)) {
           const loadedGenre = currentVideo.genre || "Pop";
+          const rawCatId = currentVideo.categoryId
+            ? typeof currentVideo.categoryId === "object"
+              ? String(currentVideo.categoryId._id || "")
+              : String(currentVideo.categoryId)
+            : "";
+          const matchedById = rawCatId ? normalizedCats.find((c) => c._id === rawCatId) : undefined;
+          const matchedByName = !matchedById
+            ? normalizedCats.find((c) => c.name.trim().toLowerCase() === loadedGenre.trim().toLowerCase())
+            : undefined;
+          const matchedCategory = matchedById || matchedByName;
           setFormData({
             title: currentVideo.title || "",
             singer: currentVideo.singer || "",
-            genre: loadedGenre,
+            genre: matchedCategory ? matchedCategory.name : loadedGenre,
             description: currentVideo.description || "",
             cover: currentVideo.cover || "",
             videoUrl: currentVideo.videoUrl || "",
           });
-
-          if (!defaultGenres.includes(loadedGenre)) {
+          if (matchedCategory) {
+            setSelectedCategoryId(matchedCategory._id);
+            setIsCustomGenre(false);
+          } else {
+            setSelectedCategoryId("");
             setIsCustomGenre(true);
           }
           setVideoFileId(currentVideo.videoFileId || currentVideo.fileId || null);
@@ -71,7 +108,6 @@ export default function EditVideoPage() {
             expiresAt: currentVideo.expiresAt,
             status: currentVideo.status || "ACTIVE",
           });
-
           if (currentVideo.createdAt) {
             const createdTime = new Date(currentVideo.createdAt).getTime();
             const now = new Date().getTime();
@@ -97,12 +133,25 @@ export default function EditVideoPage() {
         }
       })
       .catch((err: unknown) => {
+        if (!active) return;
         const errorMessage = err instanceof Error ? err.message : tr("Маълумотларни юклашда хатолик", "Ma'lumotlarni yuklashda xatolik", "Ошибка загрузки данных", "Error loading data");
         setError(errorMessage);
       })
-      .finally(() => setFetching(false));
+      .finally(() => {
+        if (active) setFetching(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [id]);
-
+  const handleSelectCategory = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    setSelectedCategoryId(val);
+    const chosen = categories.find((c) => c._id === val);
+    if (chosen) {
+      setFormData((prev) => ({ ...prev, genre: chosen.name }));
+    }
+  };
   const handleDeleteVideo = async () => {
     if (isLocked) return;
     if (!confirm(tr("Ҳақиқатан ҳам бу видеони ўчирмоқчимисиз?", "Haqiqatan ham bu videoni o'chirmoqchimisiz?", "Вы действительно хотите удалить это видео?", "Do you really want to delete this video?"))) return;
@@ -126,7 +175,6 @@ export default function EditVideoPage() {
       setDeleting(false);
     }
   };
-
   const handleDeleteVideoFile = async () => {
     if (isLocked) return;
     if (!videoFileId) {
@@ -141,7 +189,7 @@ export default function EditVideoPage() {
       const data = await res.json();
       if (res.ok && data.success) {
         alert(tr("Видеофайл муваффақиятли ўчирилди!", "Videofayl muvaffaqiyatli o'chirildi!", "Видеофайл успешно удален!", "Video file successfully deleted!"));
-        setFormData(prev => ({ ...prev, videoUrl: "" }));
+        setFormData((prev) => ({ ...prev, videoUrl: "" }));
         setVideoFileId(null);
       } else {
         alert(data.error || tr("Хатолик юз берди", "Xatolik yuz berdi", "Произошла ошибка", "An error occurred"));
@@ -151,11 +199,10 @@ export default function EditVideoPage() {
       alert(errorMessage);
     }
   };
-
   const handleToggleFreeze = async () => {
     if (isLocked) return;
-    const newStatus = videoMeta.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN';
-    const confirmMessage = newStatus === 'FROZEN'
+    const newStatus = videoMeta.status === "FROZEN" ? "ACTIVE" : "FROZEN";
+    const confirmMessage = newStatus === "FROZEN"
       ? tr("Видеоклипни вақтинча музлатиб қўймоқчимисиз? У сайтдан яширилади.", "Videoklipni vaqtincha muzlatib qo'ymoqchimisiz? U saytdan yashiriladi.", "Хотите временно заморозить клип? Он будет скрыт с сайта.", "Do you want to temporarily freeze the video clip? It will be hidden from the site.")
       : tr("Тўлов қилиндими? Видеоклипни фаоллаштириш вақти келди.", "To'lov qilindimi? Videoklipni faollashtirish vaqti keldi.", "Оплата произведена? Время активировать клип.", "Payment completed? Time to activate the video clip.");
     if (!confirm(confirmMessage)) return;
@@ -168,7 +215,7 @@ export default function EditVideoPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setVideoMeta(prev => ({ ...prev, status: newStatus }));
+        setVideoMeta((prev) => ({ ...prev, status: newStatus }));
         alert(tr("Ҳолат муваффақиятли ўзгарди!", "Holat muvaffaqiyatli o'zgardi!", "Статус успешно изменен!", "Status updated successfully!"));
       } else {
         alert(data.error || tr("Хатолик юз берди", "Xatolik yuz berdi", "Произошла ошибка", "An error occurred"));
@@ -180,7 +227,6 @@ export default function EditVideoPage() {
       setFreezing(false);
     }
   };
-
   const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isLocked) return;
     const file = e.target.files?.[0];
@@ -193,7 +239,7 @@ export default function EditVideoPage() {
       try {
         const base64String = reader.result as string;
         const { uploadImage } = await import("@/actions/image.action");
-        const res = await uploadImage(base64String, file.name, 'post');
+        const res = await uploadImage(base64String, file.name, "post");
         if (!res.success || !res.url) {
           throw new Error(res.error || tr("Файлни юклаб бўлмади", "Faylni yuklab bo'lmadi", "Не удалось загрузить файл", "Failed to upload file"));
         }
@@ -207,7 +253,6 @@ export default function EditVideoPage() {
       }
     };
   };
-
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isLocked) return;
     const file = e.target.files?.[0];
@@ -216,13 +261,11 @@ export default function EditVideoPage() {
     setUploadProgress(0);
     setError(null);
     const dataForm = new FormData();
-    dataForm.append("video", file);
+    dataForm.append("file", file);
     dataForm.append("type", "video");
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload", true);
-    
     xhr.timeout = 0;
-
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
         const percentComplete = Math.round((event.loaded / event.total) * 100);
@@ -232,13 +275,13 @@ export default function EditVideoPage() {
     xhr.onload = () => {
       setUploadingVideo(false);
       e.target.value = "";
-      if (xhr.status === 200) {
+      if (xhr.status === 200 || xhr.status === 202) {
         try {
           const res = JSON.parse(xhr.responseText);
           if (res.success && res.url) {
             setFormData((prev) => ({ ...prev, videoUrl: res.url }));
             if (res.fileId) setVideoFileId(res.fileId);
-          } else {
+          } else if (!res.queued) {
             setError(res.error || tr("Видео юкланмади", "Video yuklanmadi", "Видео не загружено", "Video not uploaded"));
           }
         } catch {
@@ -260,18 +303,22 @@ export default function EditVideoPage() {
     };
     xhr.send(dataForm);
   };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLocked) return;
     setSaving(true);
     setError(null);
     try {
+      const chosenCategory = !isCustomGenre && selectedCategoryId
+        ? categories.find((c) => c._id === selectedCategoryId)
+        : undefined;
       const payload = {
         ...formData,
+        genre: chosenCategory ? chosenCategory.name : formData.genre,
+        categoryId: chosenCategory?._id || (isCustomGenre ? null : undefined),
+        categorySlug: chosenCategory?.slug,
         ...(!canReplaceVideo && { videoUrl: undefined }),
       };
-
       const res = await fetch(`/api/videos/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -293,24 +340,21 @@ export default function EditVideoPage() {
       setSaving(false);
     }
   };
-
   if (fetching) {
     return <div className="min-h-screen bg-neutral-950 text-white p-12 text-center text-sm">{tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Loading...")}</div>;
   }
-
   const GradientBorder = () => (
     <div
       className="absolute inset-0 rounded-xl z-0 shadow-[0_0_15px_rgba(57,255,20,0.2)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
       style={{
-        padding: '2px',
-        background: 'linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)',
-        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-        WebkitMaskComposite: 'xor',
-        maskComposite: 'exclude',
+        padding: "2px",
+        background: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)",
+        WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+        WebkitMaskComposite: "xor",
+        maskComposite: "exclude",
       }}
     />
   );
-
   return (
     <div className="min-h-screen bg-neutral-950 text-white p-6 md:p-12 font-sans">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -338,11 +382,11 @@ export default function EditVideoPage() {
             <div
               className="absolute inset-0 rounded-xl z-0 shadow-[0_0_15px_rgba(239,68,68,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
               style={{
-                padding: '2px',
-                background: 'linear-gradient(to right, #000000, #ef4444, #39FF14, #ef4444, #000000)',
-                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                WebkitMaskComposite: 'xor',
-                maskComposite: 'exclude',
+                padding: "2px",
+                background: "linear-gradient(to right, #000000, #ef4444, #39FF14, #ef4444, #000000)",
+                WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                WebkitMaskComposite: "xor",
+                maskComposite: "exclude",
               }}
             />
           </div>
@@ -370,7 +414,6 @@ export default function EditVideoPage() {
                   className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-amber-500 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Ижрочи / Муаллиф", "Ijrochi / Muallif", "Исполнитель / Автор", "Singer / Author")}</label>
                 <input
@@ -385,16 +428,22 @@ export default function EditVideoPage() {
             </div>
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="block text-sm font-medium text-neutral-300">{tr("Жанр", "Janr", "Жанр", "Genre")}</label>
+                <label className="block text-sm font-medium text-neutral-300">{tr("Жанр / Категория", "Janr / Kategoriya", "Жанр / Категория", "Genre / Category")}</label>
                 <button
                   type="button"
                   disabled={isLocked}
                   onClick={() => {
-                    setIsCustomGenre(!isCustomGenre);
-                    if (!isCustomGenre) {
-                      setFormData({ ...formData, genre: "" });
+                    const nextCustom = !isCustomGenre;
+                    setIsCustomGenre(nextCustom);
+                    if (nextCustom) {
+                      setSelectedCategoryId("");
+                      setFormData((prev) => ({ ...prev, genre: "" }));
+                    } else if (categories.length > 0) {
+                      const first = categories[0];
+                      setSelectedCategoryId(first._id);
+                      setFormData((prev) => ({ ...prev, genre: first.name }));
                     } else {
-                      setFormData({ ...formData, genre: "Pop" });
+                      setFormData((prev) => ({ ...prev, genre: "Pop" }));
                     }
                   }}
                   className="text-xs text-amber-400 hover:text-amber-300 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -407,8 +456,7 @@ export default function EditVideoPage() {
                   </span>
                 </button>
               </div>
-
-              {isCustomGenre ? (
+              {isCustomGenre || categories.length === 0 ? (
                 <input
                   type="text"
                   required
@@ -420,16 +468,16 @@ export default function EditVideoPage() {
                 />
               ) : (
                 <select
-                  value={formData.genre}
+                  value={selectedCategoryId}
                   disabled={isLocked}
-                  onChange={(e) => setFormData({ ...formData, genre: e.target.value })}
+                  onChange={handleSelectCategory}
                   className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-amber-500 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <option value="Клип">{tr("Клип (Clip)", "Klip (Clip)", "Клип (Clip)", "Clip")}</option>
-                  <option value="Концерт">{tr("Концерт (Live)", "Konsert (Live)", "Концерт (Live)", "Live Concert")}</option>
-                  <option value="Uzbek Estrada">{tr("Ўзбек эстрадаси", "O'zbek estradasi", "Узбекская эстрада", "Uzbek Estrada")}</option>
-                  <option value="Pop">Pop</option>
-                  <option value="Dance">Dance</option>
+                  {categories.map((cat) => (
+                    <option key={cat._id} value={cat._id}>
+                      {cat.name}
+                    </option>
+                  ))}
                 </select>
               )}
             </div>
@@ -457,9 +505,8 @@ export default function EditVideoPage() {
                   )}
                   <GradientBorder />
                 </div>
-
-                <div className={`relative rounded-xl inline-block group ${isLocked ? 'opacity-50 pointer-events-none' : ''}`}>
-                  <label className={`relative z-10 bg-neutral-950 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block ${isLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                <div className={`relative rounded-xl inline-block group ${isLocked ? "opacity-50 pointer-events-none" : ""}`}>
+                  <label className={`relative z-10 bg-neutral-950 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block ${isLocked ? "cursor-not-allowed" : "cursor-pointer"}`}>
                     <span>{tr("Муқова танлаш", "Muqova tanlash", "Выбрать обложку", "Select cover")}</span>
                     <input
                       type="file"
@@ -473,7 +520,6 @@ export default function EditVideoPage() {
                 </div>
               </div>
             </div>
-
             <div className="p-4 rounded-2xl bg-neutral-950 border border-neutral-800 space-y-3">
               <div className="flex items-center justify-between">
                 <label className="block text-sm font-medium text-neutral-300">
@@ -481,9 +527,8 @@ export default function EditVideoPage() {
                     ? tr(`Видео серверга юкланмоқда: ${uploadProgress}%`, `Video yuklanmoqda: ${uploadProgress}%`, `Загрузка видео: ${uploadProgress}%`, `Uploading video: ${uploadProgress}%`)
                     : tr("Видеоклип файли (Янгисига алмаштириш)", "Videoklip fayli (Yangiiga almashtirish)", "Видеофайл (Заменить новым)", "Video File (Replace)")}
                 </label>
-
                 {formData.videoUrl && videoFileId && (
-                  <div className={`relative rounded-xl inline-block group ${isLocked ? 'opacity-50 pointer-events-none' : ''}`}>
+                  <div className={`relative rounded-xl inline-block group ${isLocked ? "opacity-50 pointer-events-none" : ""}`}>
                     <button
                       type="button"
                       disabled={isLocked}
@@ -495,17 +540,16 @@ export default function EditVideoPage() {
                     <div
                       className="absolute inset-0 rounded-xl z-0 shadow-[0_0_15px_rgba(239,68,68,0.2)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
                       style={{
-                        padding: '2px',
-                        background: 'linear-gradient(to right, #000000, #ef4444, #39FF14, #ef4444, #000000)',
-                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                        WebkitMaskComposite: 'xor',
-                        maskComposite: 'exclude',
+                        padding: "2px",
+                        background: "linear-gradient(to right, #000000, #ef4444, #39FF14, #ef4444, #000000)",
+                        WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                        WebkitMaskComposite: "xor",
+                        maskComposite: "exclude",
                       }}
                     />
                   </div>
                 )}
               </div>
-
               {uploadingVideo && (
                 <div className="w-full bg-neutral-900 rounded-full h-3 overflow-hidden border border-neutral-800">
                   <div
@@ -514,11 +558,10 @@ export default function EditVideoPage() {
                   />
                 </div>
               )}
-
               {canReplaceVideo ? (
                 <div className="relative rounded-xl">
-                  <div className={`relative rounded-xl overflow-hidden group ${isLocked ? 'opacity-50 pointer-events-none cursor-not-allowed' : ''}`}>
-                    <label className={`relative z-10 flex flex-col items-center justify-center w-full h-24 rounded-xl bg-neutral-950 transition ${isLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                  <div className={`relative rounded-xl overflow-hidden group ${isLocked ? "opacity-50 pointer-events-none cursor-not-allowed" : ""}`}>
+                    <label className={`relative z-10 flex flex-col items-center justify-center w-full h-24 rounded-xl bg-neutral-950 transition ${isLocked ? "cursor-not-allowed" : "cursor-pointer"}`}>
                       <div className="flex items-center gap-2 text-xs text-neutral-300 px-4 text-center">
                         <UploadCloud className="w-5 h-5 text-amber-400 shrink-0" />
                         <span>{tr("Янги видеофайл танлаш учун босинг", "Yangi videofayl tanlash uchun bosing", "Нажмите, чтобы выбрать новый видеофайл", "Click to select new video file")}</span>
@@ -544,13 +587,12 @@ export default function EditVideoPage() {
                 </div>
               )}
             </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-neutral-800 text-xs text-neutral-400">
               <div className="bg-neutral-950 p-3 rounded-xl border border-neutral-800">
                 <span className="block text-neutral-500">{tr("Ҳолати (Status)", "Holati (Status)", "Состояние (Status)", "Status")}</span>
-                <span className={`font-semibold mt-0.5 block ${videoMeta.status === 'ACTIVE' ? 'text-emerald-400' : videoMeta.status === 'FROZEN' ? 'text-blue-400' : 'text-red-400'}`}>
-                  {videoMeta.status === 'ACTIVE' ? tr("Фаол", "Faol", "Активный", "Active") :
-                    videoMeta.status === 'FROZEN' ? tr("Музlatilgan (Заморозка / Оплата кутиляпти)", "Muzlatilgan (Zamorozka / To'lov kutilayotgan)", "Заморожен (Ожидает оплаты)", "Frozen / Awaiting Payment") :
+                <span className={`font-semibold mt-0.5 block ${videoMeta.status === "ACTIVE" ? "text-emerald-400" : videoMeta.status === "FROZEN" ? "text-blue-400" : "text-red-400"}`}>
+                  {videoMeta.status === "ACTIVE" ? tr("Фаол", "Faol", "Активный", "Active") :
+                    videoMeta.status === "FROZEN" ? tr("Музлатилган (Заморозка / Оплата кутиляпти)", "Muzlatilgan (Zamorozka / To'lov kutilayotgan)", "Заморожен (Ожидает оплаты)", "Frozen / Awaiting Payment") :
                       tr("Муддати тугаган", "Muddati tugagan", "Срок истек", "Expired")}
                 </span>
               </div>
@@ -561,17 +603,16 @@ export default function EditVideoPage() {
                 </span>
               </div>
             </div>
-            
             <div className="pt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 border-t border-neutral-800">
-              <div className={`relative rounded-xl inline-block group ${isLocked ? 'opacity-50 pointer-events-none' : ''}`}>
+              <div className={`relative rounded-xl inline-block group ${isLocked ? "opacity-50 pointer-events-none" : ""}`}>
                 <button
                   type="button"
                   disabled={isLocked}
                   onClick={handleToggleFreeze}
-                  className={`relative z-10 w-full px-4 py-2.5 rounded-xl text-xs font-semibold transition bg-neutral-950 flex items-center gap-1.5 justify-center cursor-pointer ${videoMeta.status === 'FROZEN' ? 'text-blue-400' : 'text-amber-400'}`}
+                  className={`relative z-10 w-full px-4 py-2.5 rounded-xl text-xs font-semibold transition bg-neutral-950 flex items-center gap-1.5 justify-center cursor-pointer ${videoMeta.status === "FROZEN" ? "text-blue-400" : "text-amber-400"}`}
                 >
                   <span>
-                    {videoMeta.status === 'FROZEN' ?
+                    {videoMeta.status === "FROZEN" ?
                       `💳 ${tr(" Тўлов қилиш ва отморозка қилиш", " To'lov qilish va otmorozka qilish", " Оплатить и разморозить", " Pay & Unfreeze")}` :
                       `❄️ ${tr("Вақтинча музлатиш (Заморозка)", "Vaqtincha muzlatish (Zamorozka)", "Временно заморозить", "Freeze Video")}`
                     }
@@ -590,7 +631,6 @@ export default function EditVideoPage() {
                   </Link>
                   <GradientBorder />
                 </div>
-
                 <div className={`relative rounded-xl inline-block group ${isLocked ? "opacity-50 pointer-events-none cursor-not-allowed" : ""}`}>
                   <button
                     type="submit"

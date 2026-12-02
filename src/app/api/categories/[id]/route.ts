@@ -1,7 +1,7 @@
-//src\app\api\categories\[id]\route.ts
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
-import Category from "@/models/Category";
+import Category, { slugifyCategory } from "@/models/Category";
 import { Track, ITrack } from "@/models/Track";
 import { Video, IVideo } from "@/models/Video";
 import { Model } from "mongoose";
@@ -17,22 +17,34 @@ interface RouteParams {
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-function buildGenreMatchers(rawCategoryName: string): RegExp[] {
+function buildGenreMatchers(rawCategoryName: string, rawSlug?: string): RegExp[] {
   const clean = String(rawCategoryName || "").trim();
-  if (!clean) return [];
+  const variants = new Set<string>();
+  if (clean) variants.add(clean);
+  if (rawSlug) variants.add(String(rawSlug).trim());
   const lower = clean.toLowerCase();
-  const variants = new Set<string>([clean]);
   if (lower === "pop" || lower === "поп") {
     variants.add("pop");
     variants.add("поп");
   }
-  return Array.from(variants).map((v) => new RegExp(escapeRegex(v), "i"));
+  return Array.from(variants)
+    .filter(Boolean)
+    .map((v) => new RegExp(escapeRegex(v), "i"));
 }
 export async function GET(request: Request, { params }: RouteParams) {
   try {
     await dbConnect();
     const { id } = await params;
-    const category = await Category.findById(id).lean();
+    let category: any = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      category = await Category.findById(id).lean();
+    }
+    if (!category) {
+      const normalizedSlug = slugifyCategory(id);
+      category = await Category.findOne({
+        $or: [{ slug: id }, ...(normalizedSlug ? [{ slug: normalizedSlug }] : [])],
+      }).lean();
+    }
     if (!category) {
       return NextResponse.json(
         {
@@ -46,8 +58,10 @@ export async function GET(request: Request, { params }: RouteParams) {
         { status: 404 }
       );
     }
-    const matchers = buildGenreMatchers(String(category.name || ""));
-    const orConditions: any[] = [{ categoryId: id }];
+    const categoryIdStr = category._id.toString();
+    const categorySlug = category.slug || slugifyCategory(String(category.name || ""));
+    const matchers = buildGenreMatchers(String(category.name || ""), categorySlug);
+    const orConditions: any[] = [{ categoryId: category._id }, { categoryId: categoryIdStr }];
     for (const rx of matchers) {
       orConditions.push({ genre: { $regex: rx } });
     }
@@ -57,7 +71,7 @@ export async function GET(request: Request, { params }: RouteParams) {
       })
         .populate({
           path: "authorId",
-          select: "occupation role image username",
+          select: "occupation occupations role image username",
         })
         .lean(),
       VideoModel.find({
@@ -65,36 +79,15 @@ export async function GET(request: Request, { params }: RouteParams) {
       })
         .populate({
           path: "authorId",
-          select: "occupation role image username",
+          select: "occupation occupations role image username",
         })
         .lean(),
     ]);
-    const singersMap = new Map<string, any>();
-    const collectSinger = (item: any) => {
-      const singerName = item.singer ? String(item.singer).trim() : "";
-      if (singerName && !singersMap.has(singerName)) {
-        const author = item.authorId;
-        const authorOccupation = author?.occupation || author?.role || "Савдогар";
-        singersMap.set(singerName, {
-          _id: author?._id
-            ? author._id.toString()
-            : item.artistId || item.singerId
-              ? (item.artistId || item.singerId).toString()
-              : item._id.toString(),
-          name: singerName,
-          avatar: item.singerAvatar || item.artistAvatar || author?.image || "",
-          role: authorOccupation,
-          occupation: authorOccupation,
-        });
-      }
-    };
-    tracks.forEach(collectSinger);
-    videos.forEach(collectSinger);
-    const singers = Array.from(singersMap.values());
     const now = Date.now();
     return NextResponse.json({
+      _id: categoryIdStr,
       name: category.name,
-      singers,
+      slug: categorySlug,
       tracks: tracks.map((trItem: any) => ({
         _id: trItem._id.toString(),
         title: trItem.title,

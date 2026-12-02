@@ -4,11 +4,33 @@ import { dbConnect } from "@/lib/mongoose";
 import User from "@/models/User";
 import { Track, ITrack } from "@/models/Track";
 import { Video, IVideo } from "@/models/Video";
+
 interface RouteParams {
   params: Promise<{
     id: string;
   }>;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isUserUnlimited(userRecord: any): boolean {
+  if (!userRecord) return false;
+  if (userRecord.role === "admin" || userRecord.isAdmin === true) return true;
+  const unlimitedIds = String(process.env.UNLIMITED_USER_IDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const strId = String(userRecord._id || "");
+  return Boolean(strId && unlimitedIds.includes(strId));
+}
+
+function isItemOverdue(item: any, nowMs: number): boolean {
+  if (!item || item.isPaidActive === true) return false;
+  const createdMs = item.createdAt ? new Date(item.createdAt).getTime() : 0;
+  if (!Number.isFinite(createdMs) || createdMs <= 0) return false;
+  return nowMs - createdMs > DAY_MS;
+}
+
 export async function GET(request: Request, { params }: RouteParams) {
   try {
     await dbConnect();
@@ -23,6 +45,12 @@ export async function GET(request: Request, { params }: RouteParams) {
     const objectId = new Types.ObjectId(id);
     const tracks = await (Track as Model<ITrack>).find({ authorId: objectId }).lean();
     const clips = await (Video as Model<IVideo>).find({ authorId: objectId }).lean();
+    const nowMs = Date.now();
+    const unlimited = isUserUnlimited(singerRecord);
+    const hasOverdueContent =
+      !unlimited &&
+      ([...tracks, ...clips].some((item: any) => isItemOverdue(item, nowMs)));
+
     const totalPlaysCount = tracks.reduce((acc, t: any) => acc + (Number(t.plays) || 0), 0);
     const userOccupations =
       Array.isArray(singerRecord.occupations) && singerRecord.occupations.length > 0
@@ -45,13 +73,15 @@ export async function GET(request: Request, { params }: RouteParams) {
         instrumentIds: Array.isArray(singerRecord.instrumentIds) ? singerRecord.instrumentIds : [],
         avatar: singerRecord.image,
         bio: singerRecord.bio,
-        phone: singerRecord.phoneNumber,
-        email: singerRecord.email,
+        phone: hasOverdueContent ? "" : singerRecord.phoneNumber,
+        telegram: hasOverdueContent ? "" : singerRecord.telegram,
+        email: hasOverdueContent ? "" : singerRecord.email,
         isVerified: singerRecord.isTelegramVerified || false,
+        isOverdue: hasOverdueContent,
         stats: {
           totalTracks: tracks.length,
           totalPlays: totalPlaysCount > 1000 ? `${(totalPlaysCount / 1000).toFixed(1)}K` : String(totalPlaysCount),
-        }
+        },
       },
       tracks,
       clips,

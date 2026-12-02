@@ -1,13 +1,11 @@
 "use client";
-//src\app\catalog\[id]\page.tsx
 import React, { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Loader2, Music, Film, Users, Play } from "lucide-react";
+import { Loader2, Music, Film, Play } from "lucide-react";
 import { tr } from "@/utils/translate";
 import { usePlayer } from "@/context/PlayerContext";
 import VideoCard from "@/components/VideoCard";
-
 interface ICategoryTrack {
   _id: string;
   title: string;
@@ -18,15 +16,6 @@ interface ICategoryTrack {
   cover?: string;
   audioUrl?: string;
 }
-
-interface ICategorySinger {
-  _id: string;
-  name: string;
-  avatar?: string;
-  role?: string;
-  occupation?: string;
-}
-
 interface ICategoryVideo {
   _id: string;
   id?: string;
@@ -46,18 +35,15 @@ interface ICategoryVideo {
   isExpired?: boolean;
   authorId?: any;
 }
-
 export default function CategoryCatalogPage() {
   const params = useParams<{ id: string }>();
   const id = String(params?.id || "");
   const { playTrack } = usePlayer();
   const [categoryName, setCategoryName] = useState<string>("");
-  const [singers, setSingers] = useState<ICategorySinger[]>([]);
   const [tracks, setTracks] = useState<ICategoryTrack[]>([]);
   const [videos, setVideos] = useState<ICategoryVideo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
-
   useEffect(() => {
     if (!id) return;
     let active = true;
@@ -65,7 +51,7 @@ export default function CategoryCatalogPage() {
     setNotFoundError(null);
     (async () => {
       try {
-        const res = await fetch(`/api/categories/${id}`, { cache: "no-store" });
+        const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, { cache: "no-store" });
         if (!active) return;
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
@@ -75,7 +61,6 @@ export default function CategoryCatalogPage() {
         }
         const data = await res.json();
         setCategoryName(data.name || "");
-        setSingers(Array.isArray(data.singers) ? data.singers : []);
         setTracks(Array.isArray(data.tracks) ? data.tracks : []);
         if (Array.isArray(data.videos)) {
           setVideos(data.videos);
@@ -101,7 +86,6 @@ export default function CategoryCatalogPage() {
       active = false;
     };
   }, [id]);
-
   return (
     <div className="min-h-screen bg-[#030712] text-white flex flex-col font-sans overflow-x-hidden relative">
       <header className="border-b border-white/5 bg-[#030712]/80 backdrop-blur-xl sticky top-0 z-40">
@@ -128,31 +112,6 @@ export default function CategoryCatalogPage() {
             <div className="border-b border-white/10 pb-4">
               <h1 className="text-2xl sm:text-3xl font-black text-white">{categoryName}</h1>
             </div>
-            {singers.length > 0 && (
-              <section className="space-y-4">
-                <h2 className="text-lg font-bold flex items-center gap-2 text-emerald-400">
-                  <Users className="w-5 h-5" />
-                  <span>{tr("Ижрочилар", "Ijrochilar", "Исполнители", "Artists")}</span>
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {singers.map((singer) => (
-                    <div key={`${singer._id}_${singer.name}`} className="p-4 rounded-2xl bg-neutral-900 border border-white/10 flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-full bg-neutral-800 overflow-hidden flex items-center justify-center shrink-0">
-                        {singer.avatar ? (
-                          <img src={singer.avatar} alt={singer.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <Music className="w-5 h-5 text-emerald-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm text-white truncate">{singer.name}</p>
-                        <p className="text-xs text-slate-400 truncate">{singer.occupation || singer.role || ""}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
             <section className="space-y-4">
               <h2 className="text-lg font-bold flex items-center gap-2 text-amber-400">
                 <Music className="w-5 h-5" />

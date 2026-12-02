@@ -3,6 +3,7 @@ const DB_NAME = "uzbekistonovozi-permanent-videos";
 const DB_VERSION = 2;
 const STORE_NAME = "videos";
 const PARTIAL_STORE_NAME = "partial_chunks";
+
 interface StoredVideoRecord {
   id: string;
   blob: Blob;
@@ -10,11 +11,14 @@ interface StoredVideoRecord {
   mimeType: string;
   savedAt: number;
 }
+
 const activeBackgroundDownloads = new Map<string, Promise<boolean>>();
 const activePreplayDownloads = new Map<string, Promise<{ src: string; fromCache: boolean }>>();
+
 let videoWorkLocks = 0;
 let persistentStoragePromise: Promise<boolean> | null = null;
 let lastYieldTimeMs = 0;
+
 function setGlobalFireworksBlocked(blocked: boolean): void {
   if (typeof document === "undefined") return;
   if (blocked) {
@@ -25,6 +29,7 @@ function setGlobalFireworksBlocked(blocked: boolean): void {
   }
   window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
 }
+
 async function withVideoFireworkLock<T>(fn: () => Promise<T>): Promise<T> {
   videoWorkLocks += 1;
   setGlobalFireworksBlocked(true);
@@ -37,20 +42,24 @@ async function withVideoFireworkLock<T>(fn: () => Promise<T>): Promise<T> {
     }
   }
 }
+
 export function isVideoCacheBusy(): boolean {
   if (typeof document === "undefined") return false;
   return videoWorkLocks > 0 || document.body.getAttribute("data-video-busy") === "true";
 }
+
 function normalizeVideoMimeType(rawMime?: string, fileName?: string): string {
   const cleaned = (rawMime || "").trim().toLowerCase();
   if (cleaned && cleaned !== "application/octet-stream") return cleaned;
   if ((fileName || "").toLowerCase().endsWith(".mkv")) return "video/x-matroska";
   return "video/mp4";
 }
+
 function resolveVideoExt(mimeOrName?: string): "mkv" | "mp4" {
   const val = (mimeOrName || "").trim().toLowerCase();
   return val.includes("mkv") || val.includes("matroska") ? "mkv" : "mp4";
 }
+
 async function yieldToMain(stepCounter: number, everyNSteps: number): Promise<void> {
   if (stepCounter % everyNSteps !== 0) return;
   const now = performance.now();
@@ -58,6 +67,7 @@ async function yieldToMain(stepCounter: number, everyNSteps: number): Promise<vo
   lastYieldTimeMs = now;
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
+
 async function requestPersistentStorage(): Promise<boolean> {
   if (persistentStoragePromise) return persistentStoragePromise;
   persistentStoragePromise = (async () => {
@@ -73,6 +83,7 @@ async function requestPersistentStorage(): Promise<boolean> {
   })();
   return persistentStoragePromise;
 }
+
 function openVideoDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
@@ -94,6 +105,7 @@ function openVideoDB(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
   });
 }
+
 async function getVideoFromIndexedDB(id: string): Promise<Blob | null> {
   try {
     console.info(`🔎 [VIDEO CACHE] Поиск в IndexedDB по id="${id}"...`);
@@ -120,6 +132,7 @@ async function getVideoFromIndexedDB(id: string): Promise<Blob | null> {
     return null;
   }
 }
+
 async function saveVideoToIndexedDB(id: string, blob: Blob, mimeType: string, fileName?: string): Promise<boolean> {
   return withVideoFireworkLock(async () => {
     try {
@@ -146,6 +159,7 @@ async function saveVideoToIndexedDB(id: string, blob: Blob, mimeType: string, fi
     }
   });
 }
+
 async function deleteVideoFromIndexedDB(id: string): Promise<void> {
   try {
     const db = await openVideoDB();
@@ -157,6 +171,7 @@ async function deleteVideoFromIndexedDB(id: string): Promise<void> {
     });
   } catch {}
 }
+
 async function clearPartialChunksFromDB(trackId: string): Promise<void> {
   try {
     const db = await openVideoDB();
@@ -172,6 +187,7 @@ async function clearPartialChunksFromDB(trackId: string): Promise<void> {
     });
   } catch {}
 }
+
 async function getVideoFromOPFS(id: string, preferredExt?: "mkv" | "mp4"): Promise<File | null> {
   try {
     if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
@@ -196,6 +212,7 @@ async function getVideoFromOPFS(id: string, preferredExt?: "mkv" | "mp4"): Promi
     return null;
   }
 }
+
 async function saveVideoToOPFS(id: string, blob: Blob, ext: "mkv" | "mp4" = "mp4"): Promise<boolean> {
   return withVideoFireworkLock(async () => {
     try {
@@ -219,6 +236,7 @@ async function saveVideoToOPFS(id: string, blob: Blob, ext: "mkv" | "mp4" = "mp4
     }
   });
 }
+
 async function streamFileToOPFS(id: string, file: File): Promise<boolean> {
   return withVideoFireworkLock(async () => {
     const ext = resolveVideoExt(file.type || file.name);
@@ -263,6 +281,7 @@ async function streamFileToOPFS(id: string, file: File): Promise<boolean> {
     }
   });
 }
+
 async function backgroundPersistToOPFS(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void): Promise<boolean> {
   return withVideoFireworkLock(async () => {
     try {
@@ -337,7 +356,7 @@ async function backgroundPersistToOPFS(cleanId: string, streamUrl: string, onPro
                 completedCleanly = true;
                 break;
               }
-              if (chunk.length > needed) chunk = chunk.subarray(0, needed);
+              if (chunk.byteLength > needed) chunk = chunk.subarray(0, needed);
             }
             await writable.write({ type: "write", position: receivedBytes, data: chunk });
             receivedBytes += chunk.byteLength;
@@ -399,6 +418,7 @@ async function backgroundPersistToOPFS(cleanId: string, streamUrl: string, onPro
     }
   });
 }
+
 async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void): Promise<boolean> {
   return withVideoFireworkLock(async () => {
     try {
@@ -444,7 +464,7 @@ async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string, 
               completedCleanly = true;
               break;
             }
-            if (chunk.length > needed) chunk = chunk.subarray(0, needed);
+            if (chunk.byteLength > needed) chunk = chunk.subarray(0, needed);
           }
           const copy = new Uint8Array(chunk);
           chunks.push(copy);
@@ -480,6 +500,7 @@ async function backgroundPersistToIndexedDB(cleanId: string, streamUrl: string, 
     }
   });
 }
+
 function runBackgroundDiskCacheJob(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void): Promise<boolean> {
   const existingBg = activeBackgroundDownloads.get(cleanId);
   if (existingBg) return existingBg;
@@ -497,6 +518,7 @@ function runBackgroundDiskCacheJob(cleanId: string, streamUrl: string, onProgres
   activeBackgroundDownloads.set(cleanId, job);
   return job;
 }
+
 export async function downloadVideoBeforePlayback(
   trackId: string,
   _signal?: AbortSignal,
@@ -506,6 +528,7 @@ export async function downloadVideoBeforePlayback(
   const streamUrl = `/api/videos/stream/${cleanId}`;
   console.info(`🚀 [VIDEO CACHE] downloadVideoBeforePlayback старт: cleanId="${cleanId}", streamUrl="${streamUrl}"`);
   await requestPersistentStorage();
+
   const opfsFile = await getVideoFromOPFS(cleanId);
   if (opfsFile) {
     const blobUrl = URL.createObjectURL(opfsFile);
@@ -513,6 +536,7 @@ export async function downloadVideoBeforePlayback(
     onProgress?.(100);
     return { src: blobUrl, fromCache: true };
   }
+
   const cachedBlob = await getVideoFromIndexedDB(cleanId);
   if (cachedBlob) {
     const blobUrl = URL.createObjectURL(cachedBlob);
@@ -520,11 +544,13 @@ export async function downloadVideoBeforePlayback(
     onProgress?.(100);
     return { src: blobUrl, fromCache: true };
   }
+
   const existingJob = activePreplayDownloads.get(cleanId);
   if (existingJob) {
     console.info(`🔁 [VIDEO CACHE] Подключаемся к активной загрузке для id="${cleanId}"`);
     return existingJob;
   }
+
   const downloadJob = (async (): Promise<{ src: string; fromCache: boolean }> => {
     try {
       const saved = await runBackgroundDiskCacheJob(cleanId, streamUrl, onProgress);
@@ -544,12 +570,15 @@ export async function downloadVideoBeforePlayback(
       activePreplayDownloads.delete(cleanId);
     }
   })();
+
   activePreplayDownloads.set(cleanId, downloadJob);
   return downloadJob;
 }
+
 function triggerBackgroundDiskCache(cleanId: string, streamUrl: string, onProgress?: (percent: number) => void): void {
   void runBackgroundDiskCacheJob(cleanId, streamUrl, onProgress);
 }
+
 export async function startVideoStreamWithBackgroundCache(
   trackId: string,
   onProgress?: (percent: number) => void
@@ -572,10 +601,12 @@ export async function startVideoStreamWithBackgroundCache(
   triggerBackgroundDiskCache(cleanId, streamUrl, onProgress);
   return { src: streamUrl, fromCache: false };
 }
+
 export async function loadVideoToDevice(trackId: string, signal: AbortSignal, onProgress: (percent: number) => void): Promise<string> {
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   return (await downloadVideoBeforePlayback(trackId, signal, onProgress)).src;
 }
+
 export async function precacheUploadedVideo(trackId: string, file: File): Promise<void> {
   const cleanId = String(trackId || "").trim();
   if (!cleanId || !file || file.size <= 1024) return;
@@ -585,6 +616,7 @@ export async function precacheUploadedVideo(trackId: string, file: File): Promis
   }
   console.info(`⚡ [VIDEO CACHE] Загруженное автором видео сохранено в локальный кэш: ${cleanId}`);
 }
+
 export async function getLocalVideoUrl(trackId: string): Promise<string | null> {
   const cleanId = String(trackId || "").trim();
   if (!cleanId) return null;
@@ -595,6 +627,7 @@ export async function getLocalVideoUrl(trackId: string): Promise<string | null> 
   if (cachedBlob) return URL.createObjectURL(cachedBlob);
   return null;
 }
+
 export function revokeLocalVideoUrl(url: string | null | undefined): void {
   if (url && url.startsWith("blob:")) {
     try {

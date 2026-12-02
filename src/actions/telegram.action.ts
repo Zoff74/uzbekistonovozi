@@ -28,23 +28,23 @@ function getMailingBotInstance() {
 }
 
 export async function sendTelegramNotification(
-    recipientChatId: string, 
-    message: string, 
-    parseMode: ParseMode = 'HTML', 
+    recipientChatId: string,
+    message: string,
+    parseMode: ParseMode = 'HTML',
     replyMarkup?: TelegramInlineKeyboardMarkup,
     isMailing: boolean = false
 ): Promise<boolean> {
     const bot = isMailing ? getMailingBotInstance() : getBotInstance();
-    
+
     if (!bot || !recipientChatId || ["null", "undefined", ""].includes(recipientChatId)) {
         console.error("Ошибка: Бот не инициализирован или неверный ChatID:", recipientChatId);
         return false;
     }
     try {
-        await bot.telegram.sendMessage(recipientChatId, message, { 
-            parse_mode: parseMode, 
-            link_preview_options: { is_disabled: true }, 
-            reply_markup: replyMarkup 
+        await bot.telegram.sendMessage(recipientChatId, message, {
+            parse_mode: parseMode,
+            link_preview_options: { is_disabled: true },
+            reply_markup: replyMarkup,
         });
         return true;
     } catch (error) {
@@ -57,21 +57,21 @@ export async function sendTelegramNotification(
 }
 
 export async function sendTelegramPhotoForBroadcast(
-    chatId: string, 
-    photoUrl: string, 
+    chatId: string,
+    photoUrl: string,
     caption: string,
     parseMode: ParseMode = 'HTML',
     replyMarkup?: TelegramInlineKeyboardMarkup,
     isMailing: boolean = false
 ): Promise<{ success: boolean; error?: string }> {
     const bot = isMailing ? getMailingBotInstance() : getBotInstance();
-    
+
     if (!bot || !chatId || chatId === "null") return { success: false, error: "Бот не инициализирован" };
     try {
-        await bot.telegram.sendPhoto(chatId, photoUrl, { 
-            caption, 
+        await bot.telegram.sendPhoto(chatId, photoUrl, {
+            caption,
             parse_mode: parseMode,
-            reply_markup: replyMarkup
+            reply_markup: replyMarkup,
         });
         return { success: true };
     } catch (error: any) {
@@ -88,9 +88,9 @@ export async function notifyUserByMessage(userId: string | Types.ObjectId, messa
         if (!user || !user.telegramChatId || user.telegramChatId === "null") return false;
 
         return sendTelegramNotification(user.telegramChatId, message);
-    } catch (error) { 
+    } catch (error) {
         console.error("Ошибка в notifyUserByMessage:", error);
-        return false; 
+        return false;
     }
 }
 
@@ -102,13 +102,13 @@ export async function notifyAdmin(message: string, replyMarkup?: TelegramInlineK
 export async function generateTelegramActivationLink(identifier: string): Promise<string> {
     try {
         await dbConnect();
-        const user = await User.findOne({ 
+        const user = await User.findOne({
             $or: [
-                { _id: mongoose.isValidObjectId(identifier) ? identifier : null }, 
-                { username: identifier }
-            ] 
+                { _id: mongoose.isValidObjectId(identifier) ? identifier : null },
+                { username: identifier },
+            ],
         }).select('_id').lean();
-        
+
         if (!user) throw new Error("Пользователь не найден");
         await TelegramToken.deleteMany({ userId: user._id });
         const token = nanoid(12);
@@ -120,7 +120,11 @@ export async function generateTelegramActivationLink(identifier: string): Promis
     }
 }
 
-export async function updateSubscriptionStatusByChatId(chatId: string, status: boolean, forceUnsubscribe: boolean = false): Promise<{ success: boolean, message: string }> {
+export async function updateSubscriptionStatusByChatId(
+    chatId: string,
+    status: boolean,
+    forceUnsubscribe: boolean = false
+): Promise<{ success: boolean; message: string }> {
     try {
         await dbConnect();
         const update = { 'settings.receiveTelegramNotifications': status };
@@ -130,35 +134,66 @@ export async function updateSubscriptionStatusByChatId(chatId: string, status: b
         }
         const result = await User.findOneAndUpdate({ telegramChatId: chatId }, update, { new: true }).exec();
         return result ? { success: true, message: "Статус обновлен." } : { success: false, message: "Аккаунт не найден." };
-    } catch { return { success: false, message: "Ошибка сервера." }; }
+    } catch {
+        return { success: false, message: "Ошибка сервера." };
+    }
 }
 
-export async function verifyAndLinkTelegram(token: string, chatId: string): Promise<{ success: boolean, message: string }> {
+export async function verifyAndLinkTelegram(token: string, chatId: string): Promise<{ success: boolean; message: string }> {
     try {
         await dbConnect();
-        if (!chatId || ["null", "undefined"].includes(chatId)) return { success: false, message: "Некорректный ID." };
-        const alreadyLinked = await User.findOne({ telegramChatId: chatId }).select('_id').lean();
-        if (alreadyLinked) return { success: true, message: "Аккаунт уже привязан." };
+        if (!token || !chatId || ["null", "undefined"].includes(chatId)) {
+            return { success: false, message: "Некорректные данные." };
+        }
+
         const telegramToken = await TelegramToken.findOne({ token }).exec();
         if (!telegramToken) return { success: false, message: "Неверный токен." };
         if (telegramToken.expiresAt < new Date()) {
             await TelegramToken.deleteOne({ token });
             return { success: false, message: "Срок истек." };
         }
-        await User.updateMany({ telegramChatId: chatId }, { $unset: { telegramChatId: 1 },$set: { isTelegramVerified: false } }).exec();
-        const user = await User.findByIdAndUpdate(telegramToken.userId, { $set: { telegramChatId: chatId, isTelegramVerified: true, 'settings.receiveTelegramNotifications': true } }, { new: true }).exec();
+
+        const existingSameUser = await User.findOne({
+            _id: telegramToken.userId,
+            telegramChatId: chatId,
+            isTelegramVerified: true,
+        }).select('_id username').lean();
+
         await TelegramToken.deleteOne({ token });
-        
+
+        if (existingSameUser) {
+            return { success: true, message: "Аккаунт уже привязан." };
+        }
+
+        await User.updateMany(
+            { telegramChatId: chatId, _id: { $ne: telegramToken.userId } },
+            { $unset: { telegramChatId: 1 }, $set: { isTelegramVerified: false } }
+        ).exec();
+
+        const user = await User.findByIdAndUpdate(
+            telegramToken.userId,
+            {
+                $set: {
+                    telegramChatId: chatId,
+                    isTelegramVerified: true,
+                    'settings.receiveTelegramNotifications': true,
+                },
+            },
+            { new: true }
+        ).exec();
+
         if (user) {
             const userName = user.username ? `@${user.username}` : "Мусиқачи";
             await sendTelegramNotification(
-                chatId, 
+                chatId,
                 `🎵 Табриклаймиз, ${userName}! Сизнинг Telegram аккаунтиниз «Ўзбекистон овози» мусиқий экосистемасига муваффақиятли уланди.`
             );
         }
-        
+
         return user ? { success: true, message: "Успешно привязано." } : { success: false, message: "Ошибка." };
-    } catch { return { success: false, message: "Ошибка при привязке." }; }
+    } catch {
+        return { success: false, message: "Ошибка при привязке." };
+    }
 }
 
 export async function checkMailingBotAccess(chatId: string): Promise<boolean> {
@@ -168,7 +203,7 @@ export async function checkMailingBotAccess(chatId: string): Promise<boolean> {
     try {
         await bot.telegram.sendChatAction(chatId, 'typing');
         return true;
-    } catch (error) {
+    } catch {
         return false;
     }
 }
@@ -179,7 +214,7 @@ export async function notifyAuthorAboutSale(chatId: string, trackTitle: string, 
 }
 
 /**
- * Сквозная загрузка видеофайла в публичное хранилище Telegram по путям на диске (БЕЗ БУФЕРИЗАЦИИ)
+ * Сквозная загрузка видеофайла в хранилище Telegram по пути на диске (БЕЗ БУФЕРИЗАЦИИ)
  */
 export async function uploadVideoFileToTelegramStorage(
     filePath: string,
@@ -201,14 +236,14 @@ export async function uploadVideoFileToTelegramStorage(
 
         const formData = new globalThis.FormData();
         formData.append('chat_id', storageChatId);
-        
+
         const fileStream = createReadStream(filePath);
         const webStream = new ReadableStream({
             start(controller) {
                 fileStream.on('data', (chunk) => controller.enqueue(chunk));
                 fileStream.on('end', () => controller.close());
                 fileStream.on('error', (err) => controller.error(err));
-            }
+            },
         });
 
         const blob = await new Response(webStream).blob();

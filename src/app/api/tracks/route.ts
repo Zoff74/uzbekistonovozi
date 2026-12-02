@@ -12,11 +12,26 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
 import { Types } from "mongoose";
 import { tr } from "@/utils/translate";
 
+function getUnlimitedIds(): Set<string> {
+    const raw = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+    return new Set(
+        raw
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+    );
+}
+
+function resolveAuthorId(doc: any): string {
+    const raw = doc?.authorId?._id || doc?.authorId || doc?.author?._id || doc?.author || doc?.userId;
+    return raw ? String(raw) : "";
+}
+
 export async function GET(req: NextRequest) {
     console.log("[TRACK GET] Запрос на получение списка треков получен");
     try {
         await dbConnect();
-        
+
         const searchParams = req.nextUrl.searchParams;
         const authorId = searchParams.get("author") || searchParams.get("userId");
 
@@ -25,40 +40,60 @@ export async function GET(req: NextRequest) {
             const conditions: any[] = [
                 { authorId: authorId },
                 { author: authorId },
-                { userId: authorId }
+                { userId: authorId },
             ];
-            
+
             if (Types.ObjectId.isValid(authorId)) {
                 conditions.push({ authorId: new Types.ObjectId(authorId) });
                 conditions.push({ author: new Types.ObjectId(authorId) });
                 conditions.push({ userId: new Types.ObjectId(authorId) });
             }
-            
+
             filter = { $or: conditions };
         }
-        
-        const tracks = await (Track as any).find(filter).populate('authorId', 'name email image').sort({ createdAt: -1 }).lean();
+
+        const tracks = await (Track as any)
+            .find(filter)
+            .populate("authorId", "name email image role isAdmin")
+            .sort({ createdAt: -1 })
+            .lean();
 
         const now = new Date();
-        // Динамическая проверка срока действия для каждого трека
+        const unlimitedIds = getUnlimitedIds();
+
         const processedTracks = tracks.map((track: any) => {
+            const authorIdStr = resolveAuthorId(track);
+            const isAuthorUnlimited =
+                (authorIdStr && unlimitedIds.has(authorIdStr)) ||
+                track?.authorId?.role === "admin" ||
+                track?.authorId?.isAdmin === true;
+
+            if (isAuthorUnlimited) {
+                return {
+                    ...track,
+                    status: track.status === "EXPIRED" ? "ACTIVE" : (track.status || "ACTIVE"),
+                    isPaidActive: true,
+                    isExpired: false,
+                };
+            }
+
             const expiresAt = track.expiresAt ? new Date(track.expiresAt) : null;
-            const isExpired = expiresAt && expiresAt < now;
+            const isExpired = Boolean(expiresAt && expiresAt < now && track.isPaidActive !== true);
 
             return {
                 ...track,
-                status: isExpired ? 'EXPIRED' : (track.status || 'ACTIVE'),
-                isPaidActive: isExpired ? false : (track.isPaidActive ?? true),
-                isExpired: Boolean(isExpired), // 👈 Флаг для фронтенда: оставляем четким только название, остальное блюрим
+                status: isExpired ? "EXPIRED" : (track.status || "ACTIVE"),
+                isPaidActive: isExpired ? false : Boolean(track.isPaidActive),
+                isExpired,
             };
         });
 
         return NextResponse.json({ success: true, tracks: processedTracks }, {
             headers: {
-                'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-                'Pragma': 'no-cache',
-                'Expires': '0',
-            }
+                "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         });
     } catch (error) {
         console.error("[TRACK GET ERROR] Ошибка при получении треков:", error);
@@ -73,46 +108,45 @@ export async function POST(req: NextRequest) {
 
         const session = await getServerSession(authOptions);
         if (!session || !session.user || !(session.user as any).id) {
-            return NextResponse.json({ 
-                success: false, 
+            return NextResponse.json({
+                success: false,
                 message: tr(
                     "Авторизация талаб қилинади",
                     "Avtorizatsiya talab qilinadi",
                     "Требуется авторизация",
                     "Authorization required"
-                ) 
+                ),
             }, { status: 401 });
         }
 
-        const userId = (session.user as any).id;
+        const userId = String((session.user as any).id);
         const currentUser = await (User as any).findById(userId);
         if (!currentUser) {
-            return NextResponse.json({ 
-                success: false, 
+            return NextResponse.json({
+                success: false,
                 message: tr(
                     "Фойдаланувчи топилмади",
                     "Foydalanuvchi topilmadi",
                     "Пользователь не найден",
                     "User not found"
-                ) 
+                ),
             }, { status: 404 });
         }
 
-        const isAdmin = currentUser.role === 'admin';
-        const rawUnlimitedIds = process.env.UNLIMITED_USER_IDS || "";
-        const unlimitedIds = rawUnlimitedIds.split(",").map(id => id.trim()).filter(Boolean);
-        const hasUnlimited = unlimitedIds.includes(userId.toString());
+        const isAdmin = currentUser.role === "admin" || currentUser.isAdmin === true;
+        const unlimitedIds = getUnlimitedIds();
+        const hasUnlimited = unlimitedIds.has(userId);
 
         const formData = await req.formData();
         const title = formData.get("title") as string;
         const singer = formData.get("singer") as string;
         const genre = formData.get("genre") as string;
         const description = (formData.get("description") as string) || "";
-        
+
         const coverUrlFromClient = formData.get("cover") as string;
         const coverFileId = (formData.get("coverFileId") as string) || "";
-        
-        const audioUrlFromClient = formData.get("audioUrl") as string || formData.get("audio") as string;
+
+        const audioUrlFromClient = (formData.get("audioUrl") as string) || (formData.get("audio") as string);
         let audioFileId = (formData.get("audioFileId") as string) || "";
 
         const telegramMessageIdRaw = formData.get("telegramMessageId");
@@ -120,14 +154,14 @@ export async function POST(req: NextRequest) {
         const telegramChatId = (formData.get("telegramChatId") as string) || process.env.TELEGRAM_CHANNEL_ID || "";
 
         if (!title || !singer || !audioUrlFromClient) {
-            return NextResponse.json({ 
-                success: false, 
+            return NextResponse.json({
+                success: false,
                 message: tr(
                     "Барча мажбурий майдонларни тўлдиринг ва аудиофайлни танланг",
                     "Barcha majburiy maydonlarni to'ldiring va audiofaylni tanlang",
                     "Заполните все обязательные поля и выберите аудиофайл",
                     "Fill in all required fields and select an audio file"
-                ) 
+                ),
             }, { status: 400 });
         }
 
@@ -139,18 +173,19 @@ export async function POST(req: NextRequest) {
             }
         }
 
-        let coverUrl = coverUrlFromClient || "/default-cover.webp";
+        const coverUrl = coverUrlFromClient || "/default-cover.webp";
         const selectedGenre = genre || "Pop";
 
         const matchedCategory = await Category.findOne({
             $or: [
                 { name: selectedGenre },
-                { slug: selectedGenre.toLowerCase() }
-            ]
+                { slug: selectedGenre.toLowerCase() },
+            ],
         }).lean();
 
         let isTrial = false;
-        let expiresAt = new Date();
+        const expiresAt = new Date();
+        const isPaid = formData.get("isPaid") === "true";
 
         if (isAdmin || hasUnlimited) {
             expiresAt.setTime(Date.now() + 365 * 24 * 60 * 60 * 1000);
@@ -160,7 +195,6 @@ export async function POST(req: NextRequest) {
             currentUser.hasUsedFreeTrack = true;
             await currentUser.save();
         } else {
-            const isPaid = formData.get("isPaid") === "true";
             if (!isPaid) {
                 return NextResponse.json({
                     success: false,
@@ -169,14 +203,13 @@ export async function POST(req: NextRequest) {
                         "Bepul treklar joylashtirish limiti tugagan. Endigi treklarni joylashtirish uchun, to'lov qilish kerak.",
                         "Бесплатный лимит треков исчерпан. Пожалуйста, оплатите размещение.",
                         "Free track limit exceeded. Please pay for placement."
-                    )
+                    ),
                 }, { status: 402 });
             }
             expiresAt.setTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
         }
 
-        const cleanUserId = userId.toString();
-        const authorObjectId = Types.ObjectId.isValid(cleanUserId) ? new Types.ObjectId(cleanUserId) : cleanUserId;
+        const authorObjectId = Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : userId;
 
         const newTrack = await (Track as any).create({
             title,
@@ -193,9 +226,10 @@ export async function POST(req: NextRequest) {
             authorId: authorObjectId,
             author: authorObjectId,
             userId: authorObjectId,
-            status: 'ACTIVE',
+            status: "ACTIVE",
             expiresAt: expiresAt,
-            isPaidActive: isAdmin || hasUnlimited || !isTrial,
+            isPaid: Boolean(isAdmin || hasUnlimited || isPaid),
+            isPaidActive: Boolean(isAdmin || hasUnlimited || isPaid),
             plays: 0,
             downloadsCount: 0,
         });

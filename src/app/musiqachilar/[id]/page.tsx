@@ -3,10 +3,11 @@ import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, User, Phone, Send, Music, MapPin, Video as VideoIcon } from "lucide-react";
+import { ArrowLeft, User, Phone, Send, Music, MapPin, Video as VideoIcon, Lock } from "lucide-react";
 import { tr } from "@/utils/translate";
 import TrackCard from "@/components/TrackCard";
 import VideoCard from "@/components/VideoCard";
+
 interface MusicianProfile {
   _id: string;
   name?: string;
@@ -22,7 +23,11 @@ interface MusicianProfile {
   telegram?: string;
   email?: string;
   location?: string;
+  isOverdue?: boolean;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export default function MusicianProfilePage() {
   const params = useParams();
   const id = params?.id as string;
@@ -31,10 +36,15 @@ export default function MusicianProfilePage() {
   const [tracks, setTracks] = useState<any[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    const fetchUser = fetch(`/api/user/profile?id=${id}`)
+    const fetchMusicianBundle = fetch(`/api/musiqachilar/${id}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+
+    const fetchUserFallback = fetch(`/api/user/profile?id=${id}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (data.user) return data.user;
@@ -45,25 +55,39 @@ export default function MusicianProfilePage() {
         console.error("Ошибка при загрузке профиля:", err);
         return null;
       });
-    const fetchTracks = fetch(`/api/tracks?author=${id}`)
+
+    const fetchTracks = fetch(`/api/tracks?author=${id}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.tracks || []))
       .catch(() => []);
-    const fetchVideos = fetch(`/api/videos?author=${id}`)
+
+    const fetchVideos = fetch(`/api/videos?author=${id}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.videos || []))
       .catch(() => []);
-    Promise.all([fetchUser, fetchTracks, fetchVideos])
-      .then(([userData, userTracks, userVideos]) => {
-        if (userData) {
+
+    Promise.all([fetchMusicianBundle, fetchUserFallback, fetchTracks, fetchVideos])
+      .then(([bundle, userData, userTracks, userVideos]) => {
+        if (bundle?.musician) {
+          setMusician(bundle.musician);
+        } else if (userData) {
           setMusician(userData);
         }
-        setTracks(userTracks);
-        setVideos(userVideos);
+        setTracks(Array.isArray(bundle?.tracks) && bundle.tracks.length > 0 ? bundle.tracks : userTracks);
+        setVideos(Array.isArray(bundle?.clips) && bundle.clips.length > 0 ? bundle.clips : userVideos);
       })
       .finally(() => setLoading(false));
   }, [id]);
-  const isOwner = Boolean(session?.user?.id && id && session.user.id === id);
+
+  const currentUserId = String((session?.user as any)?.id || "");
+  const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
+  const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
+  const isOwner = Boolean(currentUserId && id && currentUserId === id);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center">
@@ -71,6 +95,7 @@ export default function MusicianProfilePage() {
       </div>
     );
   }
+
   if (!musician) {
     return (
       <div className="min-h-screen bg-[#030712] text-white flex flex-col items-center justify-center p-4">
@@ -86,8 +111,21 @@ export default function MusicianProfilePage() {
       </div>
     );
   }
+
+  const nowMs = Date.now();
+  const hasUnpaidOverdueItem = [...tracks, ...videos].some((item: any) => {
+    if (!item || item.isPaidActive === true) return false;
+    const createdMs = item.createdAt ? new Date(item.createdAt).getTime() : 0;
+    return Number.isFinite(createdMs) && createdMs > 0 && nowMs - createdMs > DAY_MS;
+  });
+
+  const contactsHiddenForViewer =
+    !hasUnlimitedAccess && !isOwner && (Boolean(musician.isOverdue) || hasUnpaidOverdueItem);
+
   const displayName = musician.name || musician.username || "Мусиқачи";
-  const displayPhone = musician.phone || musician.phoneNumber;
+  const displayPhone = contactsHiddenForViewer ? "" : musician.phone || musician.phoneNumber || "";
+  const displayTelegram = contactsHiddenForViewer ? "" : musician.telegram || "";
+
   const userInstruments =
     Array.isArray(musician.instruments) && musician.instruments.length > 0
       ? musician.instruments
@@ -100,6 +138,7 @@ export default function MusicianProfilePage() {
       : musician.occupation
         ? musician.occupation.split(",").map((s) => s.trim()).filter(Boolean)
         : [tr("Мусиқачи", "Musiqachi", "Музыкант", "Musician")];
+
   return (
     <div className="min-h-screen bg-[#030712] text-white p-4 sm:p-8 pt-24 font-sans selection:bg-cyan-500 selection:text-black">
       <div className="max-w-5xl mx-auto space-y-8">
@@ -154,25 +193,41 @@ export default function MusicianProfilePage() {
                 )}
               </p>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-4">
-                {displayPhone && (
-                  <a
-                    href={`tel:${displayPhone}`}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500 hover:text-black text-cyan-400 text-xs font-bold transition shadow-md"
-                  >
-                    <Phone className="w-4 h-4" />
-                    <span>{displayPhone}</span>
-                  </a>
-                )}
-                {musician.telegram && (
-                  <a
-                    href={`https://t.me/${musician.telegram.replace("@", "")}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500 hover:text-black text-sky-400 text-xs font-bold transition shadow-md"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>@{musician.telegram.replace("@", "")}</span>
-                  </a>
+                {contactsHiddenForViewer ? (
+                  <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>
+                      {tr(
+                        "Тўлов муддати ўтгани сабабли контактлар ва юклаб олиш вақтинча яширилган",
+                        "To'lov muddati o'tgani sababli kontaktlar va yuklab olish vaqtincha yashirilgan",
+                        "Контакты и скачивание временно скрыты из-за просрочки оплаты",
+                        "Contacts and downloads are temporarily hidden due to overdue payment"
+                      )}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    {displayPhone && (
+                      <a
+                        href={`tel:${displayPhone}`}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500 hover:text-black text-cyan-400 text-xs font-bold transition shadow-md"
+                      >
+                        <Phone className="w-4 h-4" />
+                        <span>{displayPhone}</span>
+                      </a>
+                    )}
+                    {displayTelegram && (
+                      <a
+                        href={`https://t.me/${displayTelegram.replace("@", "")}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500 hover:text-black text-sky-400 text-xs font-bold transition shadow-md"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>@{displayTelegram.replace("@", "")}</span>
+                      </a>
+                    )}
+                  </>
                 )}
               </div>
             </div>

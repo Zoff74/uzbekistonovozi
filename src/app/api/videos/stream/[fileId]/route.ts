@@ -17,10 +17,11 @@ import { Readable } from "stream";
 
 if (typeof process !== "undefined" && process.setMaxListeners) process.setMaxListeners(100);
 
-interface CachedMediaEntry { media: any; totalFileSize: number; mimeType: string; expiresAt: number; }
+interface CachedMediaEntry { media: any; totalFileSize: number; mimeType: string; expiresAt: number; videoDocId?: string; }
 
 const g = globalThis as any;
 if (!g.__tgVideoMediaCache) g.__tgVideoMediaCache = new Map<string, CachedMediaEntry>();
+if (!g.__tgVideoViewDedup) g.__tgVideoViewDedup = new Map<string, number>();
 
 const STREAM_CACHE_DIR = path.join(os.tmpdir(), "uzov_video_stream_cache");
 const PART_SIZE = 512 * 1024;
@@ -28,6 +29,40 @@ const PREFETCH_PARTS = 2;
 
 function getCacheFilePath(fileId: string): string {
     return path.join(STREAM_CACHE_DIR, `${fileId.replace(/[^a-zA-Z0-9_-]/g, "_")}.bin`);
+}
+
+function shouldCountVideoView(request: NextRequest, rangeHeader: string | null, keyId: string): boolean {
+    if (rangeHeader) {
+        const normalized = rangeHeader.replace(/\s+/g, "").toLowerCase();
+        if (normalized === "bytes=0-0" || normalized === "bytes=0-1" || !normalized.startsWith("bytes=0-")) return false;
+    }
+    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "anon";
+    const key = `video:${keyId}:${ip}`;
+    const dedupMap: Map<string, number> = g.__tgVideoViewDedup;
+    const now = Date.now();
+    if (now - (dedupMap.get(key) || 0) < 15000) return false;
+    dedupMap.set(key, now);
+    if (dedupMap.size > 5000) {
+        for (const [k, ts] of dedupMap.entries()) {
+            if (now - ts > 60000) dedupMap.delete(k);
+        }
+    }
+    return true;
+}
+
+async function incrementVideoViewsIfNeeded(request: NextRequest, rangeHeader: string | null, fileId: string, docId?: string) {
+    const targetKey = docId || fileId;
+    if (!shouldCountVideoView(request, rangeHeader, targetKey)) return;
+    await dbConnect().catch(() => {});
+    if (docId && Types.ObjectId.isValid(docId)) {
+        await (Video as any).updateOne({ _id: docId }, { $inc: { views: 1 } }).catch(() => {});
+        return;
+    }
+    if (Types.ObjectId.isValid(fileId)) {
+        await (Video as any).updateOne({ _id: fileId }, { $inc: { views: 1 } }).catch(() => {});
+    } else {
+        await (Video as any).updateOne({ $or: [{ telegramFileId: fileId }, { telegramUrl: fileId }, { videoUrl: fileId }] }, { $inc: { views: 1 } }).catch(() => {});
+    }
 }
 
 async function getSharedTelegramClient(): Promise<TelegramClient> {
@@ -59,33 +94,35 @@ function extractMessageId(video: any, fileId: string): number {
     return 0;
 }
 
-async function resolveVideoMedia(client: TelegramClient, fileId: string): Promise<CachedMediaEntry | null> {
+async function findVideoDoc(fileId: string) {
+    await dbConnect();
+    return Types.ObjectId.isValid(fileId)
+        ? await (Video as any).findById(fileId).lean()
+        : await (Video as any).findOne({ $or: [{ telegramFileId: fileId }, { telegramUrl: fileId }, { videoUrl: fileId }] }).lean();
+}
+
+async function resolveVideoMedia(client: TelegramClient, fileId: string, videoDoc?: any): Promise<CachedMediaEntry | null> {
     const mediaCache: Map<string, CachedMediaEntry> = g.__tgVideoMediaCache;
     const now = Date.now();
     const cached = mediaCache.get(fileId);
     if (cached && cached.expiresAt > now) return cached;
-
-    await dbConnect();
-    const video = Types.ObjectId.isValid(fileId)
-        ? await (Video as any).findById(fileId).lean()
-        : await (Video as any).findOne({ $or: [{ telegramFileId: fileId }, { telegramUrl: fileId }, { videoUrl: fileId }] }).lean();
+    const video = videoDoc || (await findVideoDoc(fileId));
     if (!video) return null;
-
     const entity = await client.getEntity(process.env.TELEGRAM_VIDEO_CHAT_ID || "@uzbekistonovozi_video");
     const messageIdNum = extractMessageId(video, fileId);
     let media: any = null;
-
     if (messageIdNum) {
         try { media = (await client.getMessages(entity, { ids: [messageIdNum] }))[0]?.media; } catch (err) { console.error(`⚠️ Ошибка получения сообщения ${messageIdNum}:`, err); }
     }
-    if (!media?.document) {
-        const messages = await client.getMessages(entity, { limit: 50 });
-        for (const msg of messages) { if ((msg.media as any)?.document) { media = msg.media; break; } }
-    }
     const totalFileSize = Number(media?.document?.size || 0);
     if (!media?.document || !totalFileSize) return null;
-
-    const entry: CachedMediaEntry = { media, totalFileSize, mimeType: media.document.mimeType || "video/mp4", expiresAt: now + 10 * 60 * 1000 };
+    const entry: CachedMediaEntry = {
+        media,
+        totalFileSize,
+        mimeType: media.document.mimeType || "video/mp4",
+        expiresAt: now + 10 * 60 * 1000,
+        videoDocId: video._id ? String(video._id) : undefined,
+    };
     mediaCache.set(fileId, entry);
     return entry;
 }
@@ -104,15 +141,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     try {
         const fileId = (await params)?.fileId;
         if (!fileId || fileId === "undefined" || fileId === "null") return NextResponse.json({ error: "Невалидный fileId" }, { status: 400 });
-
+        const videoDoc = await findVideoDoc(fileId);
+        if (!videoDoc) return NextResponse.json({ error: "Медиафайл не найден" }, { status: 404 });
         const cacheFilePath = getCacheFilePath(fileId);
         const rangeHeader = request.headers.get("range");
-
         try {
             const cachedStat = await fsp.stat(cacheFilePath);
             if (cachedStat.size > 0) {
                 const parsed = parseRange(rangeHeader, cachedStat.size);
                 if (!parsed) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${cachedStat.size}` } });
+                await incrementVideoViewsIfNeeded(request, rangeHeader, fileId, String(videoDoc._id));
                 const { start, end } = parsed;
                 const nodeStream = fs.createReadStream(cacheFilePath, { start, end });
                 const headers: Record<string, string> = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1), "X-Total-Size": String(cachedStat.size), "X-Cache": "HIT", "Cache-Control": "public, max-age=3600" };
@@ -120,36 +158,30 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 return new NextResponse(Readable.toWeb(nodeStream) as ReadableStream, { status: rangeHeader ? 206 : 200, headers });
             }
         } catch {}
-
         const client = await getSharedTelegramClient();
-        const mediaEntry = await resolveVideoMedia(client, fileId);
+        const mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
         if (!mediaEntry) return NextResponse.json({ error: "Медиафайл не найден в Telegram" }, { status: 404 });
-
-        const { media, totalFileSize, mimeType } = mediaEntry;
+        const { media, totalFileSize, mimeType, videoDocId } = mediaEntry;
         const parsed = parseRange(rangeHeader, totalFileSize);
         if (!parsed) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${totalFileSize}` } });
         const { start, end } = parsed;
-
         if (rangeHeader && start === 0 && end === 0) {
             return new NextResponse(new Uint8Array([0]), { status: 206, headers: { "Content-Type": mimeType, "Accept-Ranges": "bytes", "Content-Length": "1", "Content-Range": `bytes 0-0/${totalFileSize}`, "X-Total-Size": String(totalFileSize), "Cache-Control": "no-store" } });
         }
-
+        await incrementVideoViewsIfNeeded(request, rangeHeader, fileId, videoDocId);
         const doc = media.document;
         const dcId = Number(doc.dcId || 2);
         const location = new Api.InputDocumentFileLocation({ id: bigInt(String(doc.id)), accessHash: bigInt(String(doc.accessHash)), fileReference: doc.fileReference, thumbSize: "" });
-
         const isFullSequentialFromZero = !rangeHeader || (start === 0 && end >= totalFileSize - 1);
         let bgWriteStream: fs.WriteStream | null = null;
         let bgWriteFailed = false;
         let expectedSeqOffset = 0;
         const partFilePath = `${cacheFilePath}.part`;
-
         if (isFullSequentialFromZero) {
             await fsp.mkdir(STREAM_CACHE_DIR, { recursive: true }).catch(() => {});
             bgWriteStream = fs.createWriteStream(partFilePath, { flags: "w" });
             bgWriteStream.on("error", () => { bgWriteFailed = true; });
         }
-
         const chunkSizeToFetch = end - start + 1;
         const alignedOffset = Math.floor(start / 4096) * 4096;
         let bytesToSkip = start - alignedOffset;
@@ -157,7 +189,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         let nextFetchOffset = alignedOffset;
         const maxOffset = end + 1;
         let isStreamClosed = false;
-
         const fetchPartWithRetry = async (offsetBytes: number): Promise<Buffer> => {
             for (let attempt = 1; attempt <= 6; attempt++) {
                 if (isStreamClosed) return Buffer.alloc(0);
@@ -174,7 +205,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                     const errMsg = String(err?.message || err?.errorMessage || "");
                     if (errMsg.includes("FILE_REFERENCE") && currentClient) {
                         g.__tgVideoMediaCache.delete(fileId);
-                        const refreshed = await resolveVideoMedia(currentClient, fileId).catch(() => null);
+                        const refreshed = await resolveVideoMedia(currentClient, fileId, videoDoc).catch(() => null);
                         if (refreshed?.media?.document) location.fileReference = refreshed.media.document.fileReference;
                     }
                     if (errMsg.includes("AUTH_KEY_UNREGISTERED") || errMsg.includes("USER_DEACTIVATED")) g.__tgSharedVideoClient = null;
@@ -184,7 +215,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             }
             throw new Error("Не удалось получить чанк видео из Telegram");
         };
-
         const prefetched = new Map<number, Promise<Buffer>>();
         const schedulePrefetch = (fromOffset: number) => {
             for (let i = 0; i < PREFETCH_PARTS; i++) {
@@ -193,7 +223,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 prefetched.set(off, fetchPartWithRetry(off));
             }
         };
-
         const finalizeBgCache = async (completedFullFile: boolean) => {
             if (bgWriteStream && !bgWriteStream.destroyed) bgWriteStream.end();
             if (isFullSequentialFromZero && !bgWriteFailed && completedFullFile) {
@@ -202,7 +231,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 await fsp.unlink(partFilePath).catch(() => {});
             }
         };
-
         const readableStream = new ReadableStream({
             async pull(controller) {
                 if (isStreamClosed) return;
@@ -213,22 +241,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                         nextFetchOffset += PART_SIZE;
                         const promise = prefetched.get(offsetToRead) || fetchPartWithRetry(offsetToRead);
                         prefetched.delete(offsetToRead);
-
                         let buffer = await promise;
                         if (isStreamClosed) return;
-
                         if (buffer.length === 0) {
                             isStreamClosed = true;
                             await finalizeBgCache(false);
                             controller.error(new Error("Пустой чанк видео из Telegram"));
                             return;
                         }
-
                         if (bgWriteStream && !bgWriteFailed && !bgWriteStream.destroyed && offsetToRead === expectedSeqOffset) {
                             bgWriteStream.write(buffer);
                             expectedSeqOffset += buffer.length;
                         }
-
                         if (bytesToSkip > 0) {
                             if (buffer.length <= bytesToSkip) { bytesToSkip -= buffer.length; return; }
                             buffer = buffer.subarray(bytesToSkip);
@@ -255,12 +279,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             },
             cancel() { isStreamClosed = true; void finalizeBgCache(false); },
         });
-
         const headers: Record<string, string> = { "Content-Type": mimeType, "Accept-Ranges": "bytes", "Content-Length": String(chunkSizeToFetch), "X-Total-Size": String(totalFileSize), "X-Cache": "MISS-BG", "Cache-Control": "no-store" };
         if (rangeHeader) headers["Content-Range"] = `bytes ${start}-${end}/${totalFileSize}`;
         return new NextResponse(readableStream, { status: rangeHeader ? 206 : 200, headers });
     } catch (error: any) {
-        g.__tgSharedVideoClient = null;
         console.error("🔥 [STREAM ERROR]:", error);
         return NextResponse.json({ error: "Ошибка проксирования" }, { status: 500 });
     }

@@ -10,9 +10,9 @@ export interface ITrack extends Document {
     coverFileId?: string;
     audioUrl: string;
     audioFileId?: string;
-    fileSize?: number; // 👈 Размер аудиофайла в байтах
-    telegramMessageId?: number; 
-    telegramChatId?: string;    
+    fileSize?: number;
+    telegramMessageId?: number;
+    telegramChatId?: string;
     plays: number;
     downloadsCount: number;
     likes: Types.ObjectId[] | IUser[];
@@ -20,6 +20,7 @@ export interface ITrack extends Document {
     categoryId?: Types.ObjectId;
     status: 'ACTIVE' | 'EXPIRED' | 'PENDING_PAYMENT';
     expiresAt?: Date | null;
+    isPaid: boolean;
     isPaidActive: boolean;
     createdAt: Date;
     updatedAt: Date;
@@ -30,26 +31,26 @@ const TrackSchema = new Schema<ITrack>({
     singer: { type: String, required: true, trim: true },
     genre: { type: String, required: true, trim: true, default: "Pop" },
     duration: { type: String, required: false, default: "0:00" },
-    
+
     cover: { type: String, required: true, default: "/default-cover.webp" },
     coverFileId: { type: String, required: false },
-    
+
     audioUrl: { type: String, required: false, default: "" },
     audioFileId: { type: String, required: false, default: "" },
-    fileSize: { type: Number, required: false, default: 0 }, // 👈 Сохраняем размер аудио при публикации
-    telegramMessageId: { type: Number, required: false }, 
-    telegramChatId: { type: String, required: false },    
-    
-    plays: { type: Number, default: 0, required: true },
-    downloadsCount: { type: Number, default: 0, required: true },
-    
+    fileSize: { type: Number, required: false, default: 0, min: 0 },
+    telegramMessageId: { type: Number, required: false },
+    telegramChatId: { type: String, required: false },
+
+    plays: { type: Number, default: 0, min: 0, required: true },
+    downloadsCount: { type: Number, default: 0, min: 0, required: true },
+
     likes: [
         {
             type: Schema.Types.ObjectId,
             ref: "User",
         }
     ],
-    
+
     authorId: {
         type: Schema.Types.ObjectId,
         ref: "User",
@@ -63,7 +64,7 @@ const TrackSchema = new Schema<ITrack>({
         required: false,
         index: true,
     },
-    
+
     status: {
         type: String,
         enum: ['ACTIVE', 'EXPIRED', 'PENDING_PAYMENT'],
@@ -74,7 +75,12 @@ const TrackSchema = new Schema<ITrack>({
     expiresAt: {
         type: Date,
         required: false,
-        default: null,
+        default: () => new Date(Date.now() + 24 * 60 * 60 * 1000),
+    },
+    isPaid: {
+        type: Boolean,
+        default: false,
+        required: true,
     },
     isPaidActive: {
         type: Boolean,
