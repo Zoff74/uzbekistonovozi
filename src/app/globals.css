@@ -37,6 +37,13 @@
         padding: 0;
     }
 
+    body[data-video-busy="true"] *,
+    body[data-video-busy="true"] *::before,
+    body[data-video-busy="true"] *::after {
+        animation-play-state: paused !important;
+        transition-duration: 0ms !important;
+    }
+
     body #__next, body #root, body > div {
         border-color: hsl(var(--border));
     }
@@ -86,7 +93,6 @@
   font-display: swap;
 }
 
-/* ВЕРХНИЙ ЛОАДЕР-БЕГУНОК */
 .running-line-container { 
     position: fixed; 
     top: 0; 
@@ -230,7 +236,6 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     .header-text-stabilizer { min-height: 600px; }
 }
 
-/* ТОНКИЙ РАДУЖНЫЙ КРУГ (7 ЦВЕТОВ) С ПУЛЬСАЦИЕЙ И ВРАЩЕНИЕМ */
 @keyframes rainbow-spin-pulse {
   0% {
     transform: rotate(0deg) scale(0.97);

@@ -1,4 +1,5 @@
 "use client";
+//src\components\FireworkSessionGuard.tsx
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
 export default function FireworkSessionGuard() {

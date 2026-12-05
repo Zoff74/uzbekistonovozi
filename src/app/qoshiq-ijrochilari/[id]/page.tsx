@@ -212,7 +212,7 @@ export default function SingerProfilePage() {
                     </div>
                     <div className="flex items-center gap-4">
                       <span className="text-xs text-slate-500">{track.duration}</span>
-                      <span className="text-xs text-emerald-400 font-semibold cursor-pointer hover:underline">{tr("Тинглаш", "Tinglash", "Слушать", "Listen")}</span>
+                      <span className="text-xs text-emerald-400 font-semibold cursor-pointer hover:underline">{tr("Тинглаш (бепул)", "Tinglash (bepul)", "Слушать (бесплатно)", "Listen (free)")}</span>
                       {trackOverdue ? (
                         <span className="text-xs text-amber-300/80 font-medium inline-flex items-center gap-1">
                           <Lock className="w-3 h-3" />

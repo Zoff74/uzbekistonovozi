@@ -182,7 +182,7 @@ export default function VipTracksSection({
                                         onClick={() => handlePlayClick(track._id)}
                                         className="text-[10px] text-emerald-400 font-semibold cursor-pointer hover:underline flex items-center gap-1"
                                     >
-                                        {isTrackLoading ? (tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Loading...")) : isCurrentThis ? (tr("Пауза", "Pauza", "Пауза", "Pause")) : (tr("Тинглаш", "Tinglash", "Слушать", "Listen"))}
+                                        {isTrackLoading ? (tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Loading...")) : isCurrentThis ? (tr("Пауза", "Pauza", "Пауза", "Pause")) : (tr("Тинглаш (бепул)", "Tinglash (bepul)", "Слушать (бесплатно)", "Listen (free)"))}
                                     </span>
                                     <button
                                         onClick={(e) => handleDownloadClick(e, track)}
