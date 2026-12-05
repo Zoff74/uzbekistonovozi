@@ -10,8 +10,8 @@ import { dbConnect } from "@/lib/mongoose";
 import { Video } from "@/models/Video";
 import User from "@/models/User";
 import mongoose, { Types } from "mongoose";
-import { TelegramClient } from "telegram";
-import { StringSession } from "telegram/sessions";
+import { TelegramClient } from "teleproto";
+import { StringSession } from "teleproto/sessions";
 import bigInt from "big-integer";
 
 const g = globalThis as any;
@@ -189,7 +189,7 @@ export async function GET(
                         fileSize: bigInt(totalFileSize),
                         chunkSize: 1024 * 1024,
                         requestSize: 1024 * 1024,
-                    });
+                    } as any);
 
                     for await (const chunk of generator) {
                         if (isStreamClosed) break;

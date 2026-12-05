@@ -6,8 +6,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongoose";
 import { Video } from "@/models/Video";
 import { Types } from "mongoose";
-import { TelegramClient, Api } from "telegram";
-import { StringSession } from "telegram/sessions";
+import { TelegramClient, Api } from "teleproto";
+import { StringSession } from "teleproto/sessions";
 import bigInt from "big-integer";
 import fs from "fs";
 import fsp from "fs/promises";
@@ -65,8 +65,20 @@ async function incrementVideoViewsIfNeeded(request: NextRequest, rangeHeader: st
     }
 }
 
-async function getSharedTelegramClient(): Promise<TelegramClient> {
-    if (g.__tgSharedVideoClient && g.__tgSharedVideoClient.connected) return g.__tgSharedVideoClient;
+async function resetSharedTelegramClient(staleClient?: TelegramClient | null): Promise<void> {
+    if (g.__tgSharedVideoClient === staleClient || !staleClient) {
+        g.__tgSharedVideoClient = null;
+    }
+    if (staleClient) {
+        await staleClient.disconnect().catch(() => {});
+    }
+}
+
+async function getSharedTelegramClient(forceReconnect = false, staleClient?: TelegramClient | null): Promise<TelegramClient> {
+    if (forceReconnect) {
+        await resetSharedTelegramClient(staleClient || g.__tgSharedVideoClient);
+    }
+    if (!forceReconnect && g.__tgSharedVideoClient && g.__tgSharedVideoClient.connected) return g.__tgSharedVideoClient;
     if (g.__tgSharedVideoClientPromise) return g.__tgSharedVideoClientPromise;
     g.__tgSharedVideoClientPromise = (async () => {
         try {
@@ -150,7 +162,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             if (cachedStat.size > 0) {
                 const parsed = parseRange(rangeHeader, cachedStat.size);
                 if (!parsed) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${cachedStat.size}` } });
-                await incrementVideoViewsIfNeeded(request, rangeHeader, fileId, String(videoDoc._id));
+                void incrementVideoViewsIfNeeded(request, rangeHeader, fileId, String(videoDoc._id));
                 const { start, end } = parsed;
                 const nodeStream = fs.createReadStream(cacheFilePath, { start, end });
                 const headers: Record<string, string> = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1), "X-Total-Size": String(cachedStat.size), "X-Cache": "HIT", "Cache-Control": "public, max-age=3600" };
@@ -158,8 +170,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 return new NextResponse(Readable.toWeb(nodeStream) as ReadableStream, { status: rangeHeader ? 206 : 200, headers });
             }
         } catch {}
-        const client = await getSharedTelegramClient();
-        const mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
+        let client = await getSharedTelegramClient();
+        let mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
+        if (!mediaEntry) {
+            client = await getSharedTelegramClient(true, client);
+            mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
+        }
         if (!mediaEntry) return NextResponse.json({ error: "Медиафайл не найден в Telegram" }, { status: 404 });
         const { media, totalFileSize, mimeType, videoDocId } = mediaEntry;
         const parsed = parseRange(rangeHeader, totalFileSize);
@@ -168,7 +184,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         if (rangeHeader && start === 0 && end === 0) {
             return new NextResponse(new Uint8Array([0]), { status: 206, headers: { "Content-Type": mimeType, "Accept-Ranges": "bytes", "Content-Length": "1", "Content-Range": `bytes 0-0/${totalFileSize}`, "X-Total-Size": String(totalFileSize), "Cache-Control": "no-store" } });
         }
-        await incrementVideoViewsIfNeeded(request, rangeHeader, fileId, videoDocId);
+        void incrementVideoViewsIfNeeded(request, rangeHeader, fileId, videoDocId);
         const doc = media.document;
         const dcId = Number(doc.dcId || 2);
         const location = new Api.InputDocumentFileLocation({ id: bigInt(String(doc.id)), accessHash: bigInt(String(doc.accessHash)), fileReference: doc.fileReference, thumbSize: "" });
@@ -190,11 +206,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         const maxOffset = end + 1;
         let isStreamClosed = false;
         const fetchPartWithRetry = async (offsetBytes: number): Promise<Buffer> => {
+            let forceNextReconnect = false;
+            let lastClient: TelegramClient | null = null;
             for (let attempt = 1; attempt <= 6; attempt++) {
                 if (isStreamClosed) return Buffer.alloc(0);
                 let currentClient: TelegramClient | null = null;
                 try {
-                    currentClient = await getSharedTelegramClient();
+                    currentClient = await getSharedTelegramClient(forceNextReconnect, lastClient);
+                    lastClient = currentClient;
+                    forceNextReconnect = false;
                     const result: any = await Promise.race([
                         currentClient.invoke(new Api.upload.GetFile({ location, offset: bigInt(offsetBytes), limit: PART_SIZE }), dcId),
                         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("TG_CHUNK_TIMEOUT")), 20000)),
@@ -203,12 +223,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 } catch (err: any) {
                     if (isStreamClosed || attempt === 6) throw err;
                     const errMsg = String(err?.message || err?.errorMessage || "");
-                    if (errMsg.includes("FILE_REFERENCE") && currentClient) {
+                    if (errMsg.includes("FILE_REFERENCE")) {
                         g.__tgVideoMediaCache.delete(fileId);
-                        const refreshed = await resolveVideoMedia(currentClient, fileId, videoDoc).catch(() => null);
-                        if (refreshed?.media?.document) location.fileReference = refreshed.media.document.fileReference;
+                        const refreshClient = await getSharedTelegramClient(true, currentClient || lastClient).catch(() => null);
+                        if (refreshClient) {
+                            lastClient = refreshClient;
+                            const refreshed = await resolveVideoMedia(refreshClient, fileId, videoDoc).catch(() => null);
+                            if (refreshed?.media?.document) location.fileReference = refreshed.media.document.fileReference;
+                        }
+                    } else {
+                        forceNextReconnect = true;
                     }
-                    if (errMsg.includes("AUTH_KEY_UNREGISTERED") || errMsg.includes("USER_DEACTIVATED")) g.__tgSharedVideoClient = null;
                     const floodMatch = errMsg.match(/FLOOD_WAIT_(\d+)/);
                     await new Promise((r) => setTimeout(r, floodMatch ? Math.min(30, Number(floodMatch[1]) || 2) * 1000 : 400 * attempt));
                 }

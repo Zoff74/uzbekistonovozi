@@ -2,11 +2,11 @@
 // БЛОК - "WelcomeHero" src\components\WelcomeHero.tsx
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { Sparkles } from "lucide-react";
 import Header from "@/components/Header"; // Импортируем вынесенную шапку
 import FireworkCanvas from "@/components/FireworkCanvas";
 import { tr } from "@/utils/translate";
+
 const imagesList = [
   "/img/muzikanti.webp",
   "/img/microfonyarkiy.avif",
@@ -29,25 +29,28 @@ const imagesList = [
   "/img/muzikanti.webp",
   "/img/tamada2.webp",
 ];
+
 const INITIAL_ANGLE = -15;
+
 export default function WelcomeHero() {
-  const { status } = useSession();
   const [rotation, setRotation] = useState(INITIAL_ANGLE);
   const [frontIdx, setFrontIdx] = useState(0);
   const [backIdx, setBackIdx] = useState(1);
-  const isAuthenticated = status === "authenticated";
+
   useEffect(() => {
     imagesList.forEach((src) => {
       const img = new Image();
       img.src = src;
     });
   }, []);
+
   useEffect(() => {
     const timer = setInterval(() => {
       setRotation((prev) => prev + 180);
     }, 5000);
     return () => clearInterval(timer);
   }, []);
+
   useEffect(() => {
     if (rotation === INITIAL_ANGLE) return;
     const timeout = setTimeout(() => {
@@ -60,9 +63,10 @@ export default function WelcomeHero() {
     }, 350);
     return () => clearTimeout(timeout);
   }, [rotation, frontIdx, backIdx]);
+
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-[#030712] text-white font-sans selection:bg-emerald-500 selection:text-black relative w-full lg:overflow-hidden">
-      {!isAuthenticated && <FireworkCanvas disableClick />}
+      <FireworkCanvas />
       <div className="absolute top-[-10%] left-[-10%] w-[350px] lg:w-[400px] h-[350px] lg:h-[400px] bg-emerald-600/15 rounded-full blur-[120px] pointer-events-none" />
       <div className="absolute top-[30%] right-[-10%] w-[450px] lg:w-[500px] h-[450px] lg:h-[500px] bg-cyan-600/10 rounded-full blur-[140px] pointer-events-none" />
       {/* Подключаем универсальный компонент шапки */}

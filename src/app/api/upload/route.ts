@@ -1,10 +1,11 @@
-import { Logger } from "telegram/extensions/Logger";
-try { Logger.setLevel("none"); } catch {}
-process.removeAllListeners("unhandledRejection");
-process.on("unhandledRejection", (reason: any) => {
-  const msg = reason?.message || String(reason);
-  if (msg.includes("TIMEOUT") || msg.includes("updates.js") || reason?.stack?.includes("updates.js")) return;
-});
+const globalForUnhandledRejection = globalThis as typeof globalThis & { __uzovUnhandledRejectionGuardInstalled?: boolean };
+if (!globalForUnhandledRejection.__uzovUnhandledRejectionGuardInstalled && typeof process !== "undefined") {
+  globalForUnhandledRejection.__uzovUnhandledRejectionGuardInstalled = true;
+  process.on("unhandledRejection", (reason: any) => {
+    const msg = reason?.message || String(reason);
+    if (msg.includes("TIMEOUT") || msg.includes("updates.js") || reason?.stack?.includes("updates.js")) return;
+  });
+}
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 600;
@@ -22,8 +23,8 @@ import { pipeline } from "stream/promises";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 import readline from "readline";
-import { TelegramClient } from "telegram";
-import { StringSession } from "telegram/sessions";
+import { TelegramClient } from "teleproto";
+import { StringSession } from "teleproto/sessions";
 const execFileAsync = promisify(execFile);
 const MAX_VIDEO_SIZE_MB = Number(process.env.MAX_VIDEO_SIZE_MB || 2048);
 const MAX_VIDEO_BYTES = MAX_VIDEO_SIZE_MB * 1024 * 1024;
@@ -302,17 +303,78 @@ async function normalizeVideoForWeb(inputPath: string, originalName: string, tem
     return { filePath: inputPath, isTempConverted: false };
   }
 }
-async function getMTProtoClient(uploadId?: string) {
-  const connectStartMs = Date.now();
+function createMTProtoClientInstance(): TelegramClient {
   const apiId = Number(process.env.TELEGRAM_API_ID || 0);
   const apiHash = process.env.TELEGRAM_API_HASH || "";
   const stringSession = process.env.TELEGRAM_STRING_SESSION || "";
-  if (!apiId || !apiHash || !stringSession) throw new Error("Не настроены параметры TELEGRAM_API_ID, TELEGRAM_API_HASH или TELEGRAM_STRING_SESSION");
-  const client = new TelegramClient(new StringSession(stringSession), apiId, apiHash, { connectionRetries: 5, requestRetries: 5, retryDelay: 1000, useWSS: false, autoReconnect: false, noUpdates: true } as any);
+  if (!apiId || !apiHash || !stringSession) {
+    throw new Error("Не настроены параметры TELEGRAM_API_ID, TELEGRAM_API_HASH или TELEGRAM_STRING_SESSION");
+  }
+  const client = new TelegramClient(new StringSession(stringSession), apiId, apiHash, {
+    connectionRetries: 5,
+    requestRetries: 5,
+    retryDelay: 1000,
+    useWSS: false,
+    autoReconnect: false,
+    noUpdates: true,
+  } as any);
   try { client.setLogLevel("none" as any); } catch {}
+  return client;
+}
+async function getMTProtoClient(uploadId?: string): Promise<TelegramClient> {
+  const connectStartMs = Date.now();
+  const client = createMTProtoClientInstance();
   await client.connect();
   console.info(`⏱️ [TIMING MTProto connect] uploadId=${uploadId || "-"} | ${((Date.now() - connectStartMs) / 1000).toFixed(2)}s`);
   return client;
+}
+function isDisconnectedError(err: any): boolean {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    msg.includes("cannot send requests while disconnected") ||
+    msg.includes("not connected") ||
+    msg.includes("disconnected") ||
+    msg.includes("connection closed") ||
+    msg.includes("socket closed")
+  );
+}
+async function ensureMTProtoConnected(
+  currentClient: TelegramClient | null,
+  uploadId: string,
+  forceReconnect = false
+): Promise<TelegramClient> {
+  if (!forceReconnect && currentClient && Boolean((currentClient as any).connected)) {
+    return currentClient;
+  }
+  if (currentClient) {
+    await currentClient.disconnect().catch(() => {});
+  }
+  const reconnectStartMs = Date.now();
+  const freshClient = createMTProtoClientInstance();
+  await freshClient.connect();
+  console.info(`🔌 [MTProto RECONNECT] uploadId=${uploadId} | переподключено за ${((Date.now() - reconnectStartMs) / 1000).toFixed(2)}s`);
+  return freshClient;
+}
+async function runWithMTProtoReconnect<T>(
+  initialClient: TelegramClient | null,
+  uploadId: string,
+  stepName: string,
+  operation: (activeClient: TelegramClient) => Promise<T>
+): Promise<{ client: TelegramClient; result: T }> {
+  let client = await ensureMTProtoConnected(initialClient, uploadId, false);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const result = await operation(client);
+      return { client, result };
+    } catch (err: any) {
+      if (!isDisconnectedError(err) || attempt === 3) {
+        throw err;
+      }
+      console.warn(`⚠️ [MTProto ${stepName}] uploadId=${uploadId} | попытка ${attempt} сорвалась из-за обрыва связи, переподключаемся...`);
+      client = await ensureMTProtoConnected(client, uploadId, true);
+    }
+  }
+  throw new Error(`Не удалось выполнить ${stepName} в MTProto`);
 }
 async function prepareTelegramThumbJpeg(coverBuffer: Buffer, tempDir: string, uniqueId: number, uploadId: string): Promise<string> {
   const rawCoverPath = path.join(tempDir, `cover_raw_${uniqueId}`);
@@ -361,33 +423,41 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
       const nextPct = Math.min(99.5, Number((Math.max(cur.percent, lastReportedPct) + 0.25).toFixed(4)));
       lastReportedPct = nextPct;
       setUploadProgressState(uploadId, { stage: "sending_telegram", percent: nextPct });
-    }, 600);
+    }, 1500);
     mtprotoClient = await getMTProtoClient(uploadId);
     const finalDisplayName = normalized.isTempConverted ? originalName.replace(/\.[^/.]+$/, "") + ".mp4" : originalName;
     if (coverBuffer) {
       thumbPath = await prepareTelegramThumbJpeg(coverBuffer, tempDir, uniqueId, uploadId);
     }
     const entityStartMs = Date.now();
-    const targetEntity = await mtprotoClient.getEntity(videoChatId);
+    const entityStep = await runWithMTProtoReconnect(mtprotoClient, uploadId, "getEntity", (activeClient) =>
+      activeClient.getEntity(videoChatId)
+    );
+    mtprotoClient = entityStep.client;
+    const targetEntity = entityStep.result;
     console.info(`⏱️ [TIMING MTProto getEntity] uploadId=${uploadId} | ${((Date.now() - entityStartMs) / 1000).toFixed(2)}s`);
     const sendStartMs = Date.now();
-    const uploadedMessage = await mtprotoClient.sendFile(targetEntity, {
-      file: finalUploadPath,
-      caption: `🎬 ${finalDisplayName}`,
-      parseMode: "html",
-      thumb: thumbPath || undefined,
-      forceDocument: true,
-      workers: 4,
-      progressCallback: (progress: number) => {
-        const rawPct = progress <= 1 ? progress * 100 : progress;
-        const nextPct = Math.min(99.9999, Math.max(lastReportedPct, Number(rawPct.toFixed(4))));
-        lastReportedPct = nextPct;
-        setUploadProgressState(uploadId, { stage: "sending_telegram", percent: nextPct });
-      },
-    } as any);
+    const sendStep = await runWithMTProtoReconnect(mtprotoClient, uploadId, "sendFile", async (activeClient) => {
+      await ensureMTProtoConnected(activeClient, uploadId, false);
+      return activeClient.sendFile(targetEntity, {
+        file: finalUploadPath,
+        caption: `🎬 ${finalDisplayName}`,
+        parseMode: "html",
+        thumb: thumbPath || undefined,
+        forceDocument: true,
+        workers: 4,
+        progressCallback: (progress: number) => {
+          const rawPct = progress <= 1 ? progress * 100 : progress;
+          const nextPct = Math.min(99.9999, Math.max(lastReportedPct, Number(rawPct.toFixed(4))));
+          lastReportedPct = nextPct;
+          setUploadProgressState(uploadId, { stage: "sending_telegram", percent: nextPct });
+        },
+      } as any);
+    });
+    mtprotoClient = sendStep.client;
+    const uploadedMessage = sendStep.result;
     const sendElapsedSec = ((Date.now() - sendStartMs) / 1000).toFixed(2);
     console.info(`⏱️ [TIMING MTProto sendFile] uploadId=${uploadId} | ${sendElapsedSec}s`);
-    if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
     await mtprotoClient.disconnect().catch(() => {});
     mtprotoClient = null;
     console.info(`📤 [UPLOAD VIDEO] uploadId=${uploadId} | Отправка в Telegram завершена за ${sendElapsedSec}s (bgTotal=${((Date.now() - jobStartMs) / 1000).toFixed(2)}s)`);
@@ -395,12 +465,12 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
     const postUrl = `https://t.me/uzbekistonovozi_video/${messageId}`;
     setUploadProgressState(uploadId, { stage: "done", percent: 100, result: { success: true, fileId: postUrl, messageId, telegramMessageId: messageId, url: postUrl, name: finalDisplayName } });
   } catch (error: any) {
-    if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
     if (mtprotoClient) await mtprotoClient.disconnect().catch(() => {});
     const detail = error?.message || String(error || "Ошибка при обработке файла");
     console.error(`🔥 [UPLOAD VIDEO BG ERROR] uploadId=${uploadId} | elapsed=${((Date.now() - jobStartMs) / 1000).toFixed(2)}s | detail=${detail}`, error);
     setUploadProgressState(uploadId, { stage: "error", percent: 0, detail });
   } finally {
+    if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
     await fs.unlink(inputPath).catch(() => {});
     if (convertedVideoPath) await fs.unlink(convertedVideoPath).catch(() => {});
     if (thumbPath) await fs.unlink(thumbPath).catch(() => {});

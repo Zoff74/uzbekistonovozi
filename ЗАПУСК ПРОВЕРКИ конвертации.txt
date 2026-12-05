@@ -1,0 +1,2 @@
+npm run start *>&1 | Tee-Object -FilePath .\server-start.log ИЛИ через билд
+npm run build && (npm run start 2>&1 | Tee-Object -FilePath .\server-start.log)

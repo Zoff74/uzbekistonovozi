@@ -20,7 +20,7 @@ export default function Player() {
   const { data: session, status } = useSession();
   const { currentTrack, isPlaying, togglePlay, closePlayer, nextTrack, prevTrack } = usePlayer();
   const mediaRef = useRef<HTMLAudioElement | HTMLVideoElement | null>(null);
-  const lastTimeUpdateRef = useRef<number>(0);
+  const lastRenderedSecondRef = useRef<number>(-1);
   const countedTrackKeysRef = useRef<Set<string>>(new Set());
 
   const [currentTime, setCurrentTime] = useState(0);
@@ -40,21 +40,6 @@ export default function Player() {
   const isAuthenticated = status === "authenticated" && Boolean(session?.user);
   const trackId = String(currentTrack?._id || currentTrack?.id || "").trim();
   const hasVideo = Boolean(currentTrack?.videoUrl || (currentTrack as any)?.telegramUrl || (currentTrack as any)?.videoFileId);
-  const isVideoActive = Boolean(hasVideo && currentTrack && (!isAuthenticated && pathname === "/" ? false : true));
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (isVideoActive && (isPlaying || isReadingFromDevice || isBuffering)) {
-      document.body.setAttribute("data-video-playing", "true");
-    } else {
-      document.body.removeAttribute("data-video-playing");
-    }
-    window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
-    return () => {
-      document.body.removeAttribute("data-video-playing");
-      window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
-    };
-  }, [isVideoActive, isPlaying, isReadingFromDevice, isBuffering]);
 
   const syncAudioState = useCallback(() => {
     const el = mediaRef.current;
@@ -88,7 +73,7 @@ export default function Player() {
     let createdBlobUrl: string | null = null;
     const abortController = new AbortController();
 
-    lastTimeUpdateRef.current = 0;
+    lastRenderedSecondRef.current = -1;
     setIsMinimizedVideo(false);
     setStreamError(false);
     setCurrentTime(0);
@@ -186,9 +171,13 @@ export default function Player() {
       return;
     }
     if (isPlaying && !streamError) {
+      let started = false;
+
       const startPlay = () => {
+        if (started) return;
+        started = true;
         syncAudioState();
-        console.log("▶️ [PLAYER] Чат загружен, декодер подготовил запас кадров — запуск media.play():", {
+        console.log("▶️ [PLAYER] Буфер готов, запуск media.play():", {
           trackId,
           src: resolvedVideoSrc,
           readyState: media.readyState,
@@ -197,12 +186,25 @@ export default function Player() {
           if (err.name !== "AbortError") console.error("🔥 [PLAYER] Ошибка play():", err.name, err.message);
         });
       };
-      if (media.readyState >= 2) {
+
+      const onCanPlayThrough = () => startPlay();
+      const onCanPlay = () => {
+        if (media.readyState >= 3) {
+          startPlay();
+        }
+      };
+
+      if (media.readyState >= 4) {
         startPlay();
       } else {
-        media.addEventListener("canplay", startPlay, { once: true });
-        return () => media.removeEventListener("canplay", startPlay);
+        media.addEventListener("canplaythrough", onCanPlayThrough, { once: true });
+        media.addEventListener("canplay", onCanPlay);
       }
+
+      return () => {
+        media.removeEventListener("canplaythrough", onCanPlayThrough);
+        media.removeEventListener("canplay", onCanPlay);
+      };
     } else {
       media.pause();
     }
@@ -246,6 +248,16 @@ export default function Player() {
     setStreamError(true);
   }, [trackId, resolvedVideoSrc]);
 
+  const handleTimeUpdate = useCallback(() => {
+    const el = mediaRef.current;
+    if (!el) return;
+    const sec = Math.floor(el.currentTime);
+    if (sec !== lastRenderedSecondRef.current) {
+      lastRenderedSecondRef.current = sec;
+      setCurrentTime(el.currentTime);
+    }
+  }, []);
+
   if (!currentTrack || (!isAuthenticated && pathname === "/")) return null;
 
   const mediaSrc = hasVideo
@@ -259,19 +271,12 @@ export default function Player() {
     return `${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
   };
 
-  const handleTimeUpdate = () => {
-    if (!mediaRef.current) return;
-    const now = performance.now();
-    if (now - lastTimeUpdateRef.current < 300) return;
-    lastTimeUpdateRef.current = now;
-    setCurrentTime(mediaRef.current.currentTime);
-  };
-
   const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!mediaRef.current || !duration) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const newTime = ((e.clientX - rect.left) / rect.width) * duration;
     mediaRef.current.currentTime = newTime;
+    lastRenderedSecondRef.current = Math.floor(newTime);
     setCurrentTime(newTime);
   };
 
@@ -349,7 +354,7 @@ export default function Player() {
                     <div className="flex flex-col items-center gap-1">
                       <span className="text-xs sm:text-sm font-medium text-emerald-300 flex items-center gap-1.5">
                         <HardDrive size={15} className="text-emerald-400 shrink-0" />
-                        <span>{tr("ВИДЕО Кўрсатишга таёрланмоқда...", "VIDEO Ko'rsatishga tayorlanmoqda...", "Идёт подготовка к показу ВИДЕО...", "Downloading for playback VIDEO...")}</span>
+                        <span>{tr("ВИДЕО КЛИП Кўрсатувга Таёрланмоқда...", "VIDEO CLIP Ko'rsatyvga Tayorlanmoqda...", "Идёт подготовка к показу ВИДЕО КЛИПА...", "Downloading for playback VIDEO CLIP...")}</span>
                       </span>
                       <span className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums">{formattedDownloadPercent}</span>
                     </div>
@@ -362,7 +367,7 @@ export default function Player() {
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10 pointer-events-none">
                     <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
                     <span className="text-xs sm:text-sm font-medium text-emerald-300">
-                      {tr("Сабр қилинг, ижро бошланмоқда...", "Sabr qiling, ijro boshlanmoqda...", "Загрузка чата, видео запустится после формирования чата...", "Loading chat, video will start after chat is ready...")}
+                      {tr(" Видео, чат яратилгандан сўнг бошланади. Чат Юкланмоқда...", " Video, chat yaratilgandan so'ng boshlanadi. Chat Yuklanmoqda...", "Видео запустится после формирования чата. Загрузка чата..", "Video will start after chat is ready. Loading chat...")}
                     </span>
                   </div>
                 )}
@@ -467,7 +472,7 @@ export default function Player() {
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center z-10 pointer-events-none">
                     <div className="w-10 h-10 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
                     <span className="text-xs sm:text-sm font-medium text-emerald-300">
-                      {tr("Сабр қилинг, ижро бошланмоқда...", "Sabr qiling, ijro boshlanmoqda...", "Загрузка трека, подождите...", "Loading track, please wait...")}
+                      {tr("Сабр қилинг, ҳозир ажойиб қўшиқ ижроси бошланади...", "Sabr qiling, hozir ajoyib qo'shiq ijrosi boshlanadi...", "Загрузка трека, подождите. Сейчас прозвучит ВЕЛИКОЛЕПНАЯ песня...", "Loading track, please wait... It's going to be a GREAT song...")}
                     </span>
                   </div>
                 )}

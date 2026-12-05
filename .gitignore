@@ -49,3 +49,5 @@ tmp/
 *.mbtree
 ffmpeg2pass*
 
+
+test_1080p_90s.mkv

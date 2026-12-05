@@ -1,6 +1,6 @@
 "use client";
 // src/context/PlayerContext.tsx
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useState, useCallback, useMemo } from "react";
 
 export interface Track {
     id?: string;
@@ -33,79 +33,88 @@ function getTrackKey(t: Track | null): string {
     return String(t._id || t.id || t.audioUrl || t.videoUrl || t.videoFileId || "");
 }
 
+function isSameMediaTrack(a: Track | null, b: Track): boolean {
+    if (!a) return false;
+    return (
+        getTrackKey(a) === getTrackKey(b) &&
+        a.audioUrl === b.audioUrl &&
+        a.videoUrl === b.videoUrl &&
+        a.videoFileId === b.videoFileId
+    );
+}
+
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
     const [isPlaying, setIsPlaying] = useState(false);
     const [playlist, setPlaylist] = useState<Track[]>([]);
     const [currentIndex, setCurrentIndex] = useState<number>(0);
 
-    const playTrack = (track: Track, queue: Track[] = []) => {
+    const playTrack = useCallback((track: Track, queue: Track[] = []) => {
         if (!track.audioUrl && !track.videoUrl && !track.videoFileId) {
             console.error("У трека нет ни audioUrl, ни videoUrl, ни videoFileId!", track);
             alert("Невозможно воспроизвести: медиафайл не найден");
             return;
         }
         const newPlaylist = queue.length > 0 ? queue : [track];
-        setPlaylist(newPlaylist);
         const index = newPlaylist.findIndex((t) => getTrackKey(t) === getTrackKey(track));
-        setCurrentIndex(index !== -1 ? index : 0);
+        const resolvedIndex = index !== -1 ? index : 0;
+        const sameTrack = isSameMediaTrack(currentTrack, track);
 
-        const sameTrack =
-            currentTrack &&
-            getTrackKey(currentTrack) === getTrackKey(track) &&
-            currentTrack.audioUrl === track.audioUrl &&
-            currentTrack.videoUrl === track.videoUrl &&
-            currentTrack.videoFileId === track.videoFileId;
-
+        setPlaylist(newPlaylist);
+        setCurrentIndex(resolvedIndex);
         if (sameTrack) {
-            setIsPlaying(!isPlaying);
+            setIsPlaying((playing) => !playing);
         } else {
             setCurrentTrack(track);
             setIsPlaying(true);
         }
-    };
+    }, [currentTrack]);
 
-    const togglePlay = () => {
-        if (currentTrack) setIsPlaying(!isPlaying);
-    };
+    const togglePlay = useCallback(() => {
+        if (!currentTrack) return;
+        setIsPlaying((playing) => !playing);
+    }, [currentTrack]);
 
-    const closePlayer = () => {
+    const closePlayer = useCallback(() => {
         setIsPlaying(false);
         setCurrentTrack(null);
         setPlaylist([]);
         setCurrentIndex(0);
-    };
+    }, []);
 
-    const nextTrack = () => {
+    const nextTrack = useCallback(() => {
         if (playlist.length === 0) return;
         const nextIndex = (currentIndex + 1) % playlist.length;
         setCurrentIndex(nextIndex);
         setCurrentTrack(playlist[nextIndex]);
         setIsPlaying(true);
-    };
+    }, [playlist, currentIndex]);
 
-    const prevTrack = () => {
+    const prevTrack = useCallback(() => {
         if (playlist.length === 0) return;
-        const prevIndex = (currentIndex - 1 + playlist.length) % playlist.length;
-        setCurrentIndex(prevIndex);
-        setCurrentTrack(playlist[prevIndex]);
+        const prev = (currentIndex - 1 + playlist.length) % playlist.length;
+        setCurrentIndex(prev);
+        setCurrentTrack(playlist[prev]);
         setIsPlaying(true);
-    };
+    }, [playlist, currentIndex]);
+
+    const value = useMemo(
+        () => ({
+            currentTrack,
+            isPlaying,
+            playlist,
+            playTrack,
+            togglePlay,
+            setIsPlaying,
+            closePlayer,
+            nextTrack,
+            prevTrack,
+        }),
+        [currentTrack, isPlaying, playlist, playTrack, togglePlay, closePlayer, nextTrack, prevTrack]
+    );
 
     return (
-        <PlayerContext.Provider
-            value={{
-                currentTrack,
-                isPlaying,
-                playlist,
-                playTrack,
-                togglePlay,
-                setIsPlaying,
-                closePlayer,
-                nextTrack,
-                prevTrack,
-            }}
-        >
+        <PlayerContext.Provider value={value}>
             {children}
         </PlayerContext.Provider>
     );
