@@ -84,7 +84,9 @@ const nextConfig = {
                 '**/README.txt',
                 '**/README.md',
                 '**/registrations.log',
-                '**/structure.txt'
+                '**/structure.txt',
+                '**/.next/**',
+                '**/tmp/**'
             ],
         };
 
