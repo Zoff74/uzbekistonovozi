@@ -8,21 +8,22 @@ const __dirname = path.dirname(__filename);
 const nextConfig = {
     experimental: {
         instrumentationHook: true,
+        serverComponentsExternalPackages: ['teleproto'],
         serverActions: {
             bodySizeLimit: '2048mb',
         },
         optimizeCss: process.env.NODE_ENV === 'production',
         optimizePackageImports: [
-            'lucide-react', 
-            'date-fns', 
-            'lodash', 
+            'lucide-react',
+            'date-fns',
+            'lodash',
             '@radix-ui/react-slot',
             'clsx',
             'tailwind-merge'
         ],
     },
     compiler: {
-        removeConsole: process.env.NODE_ENV === 'production',
+        removeConsole: false,
     },
     reactStrictMode: false,
     staticPageGenerationTimeout: 600,
@@ -49,8 +50,8 @@ const nextConfig = {
                 source: '/((?!_next/static|_next/image|img|fonts|api).*)',
                 headers: [
                     { key: 'Cache-Control', value: 'public, max-age=3600, stale-while-revalidate=86400' },
-                    { 
-                        key: 'Content-Security-Policy', 
+                    {
+                        key: 'Content-Security-Policy',
                         value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://ik.imagekit.io; img-src 'self' data: blob: https://ik.imagekit.io; media-src 'self' https: http: data: blob:; connect-src 'self' ws: wss: http: https:; frame-ancestors 'self';"
                     },
                     { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },

@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -36,15 +36,22 @@ export default function MusicianProfilePage() {
   const [tracks, setTracks] = useState<any[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const loadedIdRef = useRef<string>("");
 
   useEffect(() => {
     if (!id) return;
+    if (loadedIdRef.current === id) return;
+    loadedIdRef.current = id;
+
+    const controller = new AbortController();
+    const signal = controller.signal;
     setLoading(true);
-    const fetchMusicianBundle = fetch(`/api/musiqachilar/${id}`, { cache: "no-store" })
+
+    const fetchMusicianBundle = fetch(`/api/musiqachilar/${id}`, { cache: "no-store", signal })
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null);
 
-    const fetchUserFallback = fetch(`/api/user/profile?id=${id}`, { cache: "no-store" })
+    const fetchUserFallback = fetch(`/api/user/profile?id=${id}`, { cache: "no-store", signal })
       .then((res) => res.json())
       .then((data) => {
         if (data.user) return data.user;
@@ -52,22 +59,23 @@ export default function MusicianProfilePage() {
         return null;
       })
       .catch((err) => {
-        console.error("Ошибка при загрузке профиля:", err);
+        if (err?.name !== "AbortError") console.error("Ошибка при загрузке профиля:", err);
         return null;
       });
 
-    const fetchTracks = fetch(`/api/tracks?author=${id}`, { cache: "no-store" })
+    const fetchTracks = fetch(`/api/tracks?author=${id}`, { cache: "no-store", signal })
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.tracks || []))
       .catch(() => []);
 
-    const fetchVideos = fetch(`/api/videos?author=${id}`, { cache: "no-store" })
+    const fetchVideos = fetch(`/api/videos?author=${id}`, { cache: "no-store", signal })
       .then((res) => res.json())
       .then((data) => (Array.isArray(data) ? data : data.videos || []))
       .catch(() => []);
 
     Promise.all([fetchMusicianBundle, fetchUserFallback, fetchTracks, fetchVideos])
       .then(([bundle, userData, userTracks, userVideos]) => {
+        if (signal.aborted) return;
         if (bundle?.musician) {
           setMusician(bundle.musician);
         } else if (userData) {
@@ -76,7 +84,14 @@ export default function MusicianProfilePage() {
         setTracks(Array.isArray(bundle?.tracks) && bundle.tracks.length > 0 ? bundle.tracks : userTracks);
         setVideos(Array.isArray(bundle?.clips) && bundle.clips.length > 0 ? bundle.clips : userVideos);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+      if (loadedIdRef.current === id) loadedIdRef.current = "";
+    };
   }, [id]);
 
   const currentUserId = String((session?.user as any)?.id || "");

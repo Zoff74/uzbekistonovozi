@@ -51,9 +51,13 @@ export default function Home() {
         if (hasFetchedRef.current) return;
         hasFetchedRef.current = true;
 
-        fetch("/api/tracks")
+        const controller = new AbortController();
+        const { signal } = controller;
+
+        fetch("/api/tracks", { signal })
             .then((res) => res.json())
             .then((data) => {
+                if (signal.aborted) return;
                 if (Array.isArray(data)) {
                     setTracks(data);
                 } else if (data && Array.isArray(data.tracks)) {
@@ -62,12 +66,19 @@ export default function Home() {
                     setTracks(data.data);
                 }
             })
-            .catch((err) => console.error("Ошибка загрузки треков:", err))
-            .finally(() => setLoading(false));
+            .catch((err) => {
+                if (err?.name !== "AbortError") {
+                    console.error("Ошибка загрузки треков:", err);
+                }
+            })
+            .finally(() => {
+                if (!signal.aborted) setLoading(false);
+            });
 
-        fetch("/api/videos")
+        fetch("/api/videos", { signal })
             .then((res) => res.json())
             .then((data) => {
+                if (signal.aborted) return;
                 if (Array.isArray(data)) {
                     setClips(data);
                 } else if (data && Array.isArray(data.videos)) {
@@ -76,8 +87,18 @@ export default function Home() {
                     setClips(data.data);
                 }
             })
-            .catch((err) => console.error("Ошибка загрузки клипов:", err))
-            .finally(() => setLoadingClips(false));
+            .catch((err) => {
+                if (err?.name !== "AbortError") {
+                    console.error("Ошибка загрузки клипов:", err);
+                }
+            })
+            .finally(() => {
+                if (!signal.aborted) setLoadingClips(false);
+            });
+
+        return () => {
+            controller.abort();
+        };
     }, [userId]);
 
     const handleTogglePlay = (track: Track) => {

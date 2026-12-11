@@ -2,713 +2,311 @@
 //src\app\dashboard\videos\new\page.tsx
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, Upload, Loader2, Film, Image as ImageIcon, CheckCircle2, AlertCircle, HardDrive } from "lucide-react";
+import { ArrowLeft, Upload, Loader2, Film, Image as ImageIcon, CheckCircle2, AlertCircle, HardDrive, Layers, Send } from "lucide-react";
 import { tr } from "@/utils/translate";
 import { createVideoAction } from "@/actions/videoActions";
 import { precacheUploadedVideo, revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
 
-interface CategoryItem {
-  _id: string;
-  name: string;
-  slug?: string;
-  icon?: string;
-}
+interface CategoryItem { _id: string; name: string; slug?: string; icon?: string; }
+type ServerStage = "converting" | "preparing_telegram" | "sending_telegram";
+type StageKey = "upload" | "conv" | "prep" | "send" | "dev";
 
-const HYPER_LARGE_VIDEO_BYTES = 150 * 1024 * 1024;
+const DIRECT_MP4_MAX_MB = Number(process.env.NEXT_PUBLIC_VIDEO_DIRECT_MP4_MAX_MB) > 0 ? Number(process.env.NEXT_PUBLIC_VIDEO_DIRECT_MP4_MAX_MB) : 150;
+const DIRECT_MP4_MAX_BYTES = DIRECT_MP4_MAX_MB * 1024 * 1024;
+const EMPTY_PCT: Record<StageKey, number> = { upload: 0, conv: 0, prep: 0, send: 0, dev: 0 };
 
-function formatPercentComma(value: number): string {
-  return Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",");
-}
-
-function isMkvFile(file: File | null): boolean {
-  if (!file) return false;
-  return file.name.toLowerCase().endsWith(".mkv") || file.type === "video/x-matroska";
-}
-
-function evaluateVideoConversionNeed(file: File | null, width: number, height: number): boolean {
-  if (!file) return false;
-  const exceeds720p = (width > 0 && width > 1280) || (height > 0 && height > 720);
-  const isHyperLarge = file.size > HYPER_LARGE_VIDEO_BYTES;
-  if (exceeds720p || isHyperLarge) return true;
-  const lowerName = file.name.toLowerCase();
-  const isMp4File = lowerName.endsWith(".mp4") || file.type === "video/mp4";
-  if (isMp4File || isMkvFile(file)) return false;
-  return true;
-}
-
-function smoothStepPercent(current: number, target: number, dtSec: number): number {
-  const clampedTarget = Math.max(0, Math.min(100, target));
-  if (clampedTarget <= 0) return 0;
-  if (clampedTarget >= 100 && current >= 99.999) return 100;
-  if (current >= clampedTarget) return clampedTarget;
-  const diff = clampedTarget - current;
-  const followRate = clampedTarget >= 100 ? 8.0 : 3.2;
-  const minSpeed = clampedTarget >= 100 ? 20 : 0.00015 * 60;
-  const step = Math.max(minSpeed * dtSec, diff * Math.min(1, followRate * dtSec));
-  const next = current + step;
-  if (clampedTarget - next <= 0.00005) return clampedTarget;
-  return Number(next.toFixed(6));
-}
+const clampPct = (v: unknown, fb = 0) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Number(v))) : fb);
+const needsConvFile = (f: File | null) => Boolean(f && !((f.name.toLowerCase().endsWith(".mp4") || f.type === "video/mp4") && f.size <= DIRECT_MP4_MAX_BYTES));
+const barWidth = (v: number) => (v >= 100 ? 100 : Math.max(0, Math.min(99.99, Number(v.toFixed(2)))));
+const fmtComma = (real: number, tick: number, seed: number) => {
+  if (real >= 100) return "100,0000";
+  const whole = Math.min(99, Math.max(0, Math.floor(real)));
+  const frac = (tick * 3191 + whole * 2971 + ((Date.now() * 37 + seed) % 10000)) % 10000;
+  return `${whole},${String(frac).padStart(4, "0")}`;
+};
 
 export default function NewVideoPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const [loading, setLoading] = useState(false);
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [isCancellingLeave, setIsCancellingLeave] = useState(false);
   const [isServerProcessing, setIsServerProcessing] = useState(false);
-  const [serverStage, setServerStage] = useState<"converting" | "sending_telegram">("sending_telegram");
+  const [serverStage, setServerStage] = useState<ServerStage>("preparing_telegram");
   const [telegramDone, setTelegramDone] = useState(false);
   const [isSavingToDevice, setIsSavingToDevice] = useState(false);
-  const [deviceCachePercent, setDeviceCachePercent] = useState<number>(0);
-  const [displayDeviceCachePercent, setDisplayDeviceCachePercent] = useState<number>(0);
-  const [uploadProgress, setUploadProgress] = useState<number>(0);
-  const [displayProgress, setDisplayProgress] = useState<number>(0);
-  const [serverPercent, setServerPercent] = useState<number>(0);
-  const [displayConversionPercent, setDisplayConversionPercent] = useState<number>(0);
+  const [realPct, setRealPct] = useState<Record<StageKey, number>>(EMPTY_PCT);
+  const [tick, setTick] = useState(0);
   const [successModal, setSuccessModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
-  const [isCustomGenre, setIsCustomGenre] = useState<boolean>(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState("");
+  const [isCustomGenre, setIsCustomGenre] = useState(false);
   const [formData, setFormData] = useState({ title: "", singer: "", genre: "" });
   const [videoFile, setVideoFile] = useState<File | null>(null);
-  const [videoDuration, setVideoDuration] = useState<string>("0:00");
-  const [videoWidth, setVideoWidth] = useState<number>(0);
-  const [videoHeight, setVideoHeight] = useState<number>(0);
+  const [videoDuration, setVideoDuration] = useState("0:00");
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
 
-  const isMountedRef = useRef<boolean>(true);
-  const cleanupActiveRef = useRef<(() => void) | null>(null);
-  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const targetUploadRef = useRef<number>(0);
-  const confirmedWholePercentRef = useRef<number>(0);
-  const targetConversionRef = useRef<number>(0);
-  const targetDeviceRef = useRef<number>(0);
+  const mountedRef = useRef(true);
+  const uploadIdRef = useRef<string | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const redirectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const realRef = useRef<Record<StageKey, number>>({ ...EMPTY_PCT });
+  const needsConversion = needsConvFile(videoFile);
+  const needsConvRef = useRef(needsConversion);
+  needsConvRef.current = needsConversion;
 
-  const needsConversion = evaluateVideoConversionNeed(videoFile, videoWidth, videoHeight);
+  const setStageReal = (patch: Partial<Record<StageKey, number>>) => {
+    if (!mountedRef.current) return;
+    const next = { ...realRef.current };
+    (Object.keys(patch) as StageKey[]).forEach((k) => {
+      next[k] = Math.max(next[k] || 0, clampPct(patch[k], next[k] || 0));
+    });
+    realRef.current = next;
+    setRealPct(next);
+  };
+
+  const resetAll = () => {
+    realRef.current = { ...EMPTY_PCT };
+    setRealPct({ ...EMPTY_PCT });
+    setTick(0);
+    setServerStage(needsConvRef.current ? "converting" : "preparing_telegram");
+    setIsServerProcessing(false);
+    setTelegramDone(false);
+    setIsSavingToDevice(false);
+  };
 
   useEffect(() => {
-    isMountedRef.current = true;
+    mountedRef.current = true;
     return () => {
-      isMountedRef.current = false;
-      if (cleanupActiveRef.current) {
-        cleanupActiveRef.current();
-        cleanupActiveRef.current = null;
-      }
-      if (redirectTimerRef.current) {
-        clearTimeout(redirectTimerRef.current);
-        redirectTimerRef.current = null;
-      }
+      mountedRef.current = false;
+      cleanupRef.current?.();
+      if (redirectRef.current) clearTimeout(redirectRef.current);
     };
   }, []);
 
   useEffect(() => {
     if (loading) return;
-    let active = true;
+    resetAll();
     fetch("/api/categories", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => {
-        if (!active || !isMountedRef.current) return;
-        const list = Array.isArray(data) ? data : Array.isArray(data?.categories) ? data.categories : [];
-        setCategories(list);
-      })
-      .catch((err) => console.error("Ошибка загрузки категорий:", err));
-    return () => {
-      active = false;
-    };
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => { if (mountedRef.current) setCategories(Array.isArray(d) ? d : Array.isArray(d?.categories) ? d.categories : []); })
+      .catch((e) => console.error("Ошибка загрузки категорий:", e));
   }, [loading]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (loading || isServerProcessing || isSavingToDevice) {
-      document.body.setAttribute("data-video-busy", "true");
-    } else {
-      document.body.removeAttribute("data-video-busy");
-    }
-    window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
-    return () => {
-      document.body.removeAttribute("data-video-busy");
-      window.dispatchEvent(new CustomEvent("bg-fireworks-state-change"));
-    };
-  }, [loading, isServerProcessing, isSavingToDevice]);
+    if (!loading || !isServerProcessing || (telegramDone && !isSavingToDevice)) return;
+    const id = setInterval(() => { if (mountedRef.current) setTick((t) => t + 1); }, 150);
+    return () => clearInterval(id);
+  }, [loading, isServerProcessing, telegramDone, isSavingToDevice]);
 
   useEffect(() => {
-    if (!loading) {
-      targetUploadRef.current = 0;
-      confirmedWholePercentRef.current = 0;
-      targetConversionRef.current = 0;
-      targetDeviceRef.current = 0;
-      setUploadProgress(0);
-      setDisplayProgress(0);
-      setServerPercent(0);
-      setDisplayConversionPercent(0);
-      setServerStage(needsConversion ? "converting" : "sending_telegram");
-      setIsServerProcessing(false);
-      setTelegramDone(false);
-      setIsSavingToDevice(false);
-      setDeviceCachePercent(0);
-      setDisplayDeviceCachePercent(0);
-    }
-  }, [loading, needsConversion]);
-
-  useEffect(() => {
-    if (!loading) {
-      targetUploadRef.current = 0;
-      return;
-    }
-    targetUploadRef.current = isServerProcessing ? 100 : Math.max(0, Math.min(100, uploadProgress));
-  }, [uploadProgress, loading, isServerProcessing]);
-
-  useEffect(() => {
-    if (!loading || !isServerProcessing) {
-      confirmedWholePercentRef.current = 0;
-      targetConversionRef.current = 0;
-      return;
-    }
-    if (telegramDone || serverPercent >= 100) {
-      confirmedWholePercentRef.current = 100;
-      targetConversionRef.current = 100;
-      return;
-    }
-    const clamped = Math.max(0, Math.min(99.9999, serverPercent));
-    confirmedWholePercentRef.current = Math.max(confirmedWholePercentRef.current, Math.floor(clamped));
-    targetConversionRef.current = clamped;
-  }, [serverPercent, loading, isServerProcessing, telegramDone]);
-
-  useEffect(() => {
-    if (!loading || (!isSavingToDevice && !telegramDone)) {
-      targetDeviceRef.current = 0;
-      return;
-    }
-    targetDeviceRef.current = Math.max(0, Math.min(100, deviceCachePercent));
-  }, [deviceCachePercent, loading, isSavingToDevice, telegramDone]);
-
-  useEffect(() => {
-    if (!loading) return;
-    let rafId = 0;
-    let lastTime = performance.now();
-    const animate = (now: number) => {
-      if (!isMountedRef.current) return;
-      const dtSec = Math.min(0.1, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      setDisplayProgress((prev) => smoothStepPercent(prev, targetUploadRef.current, dtSec));
-      setDisplayConversionPercent((prev) => {
-        if (targetConversionRef.current >= 100) {
-          return smoothStepPercent(prev, 100, dtSec);
-        }
-        const whole = confirmedWholePercentRef.current;
-        const maxWithinWhole = Math.min(99.9999, whole + 0.9999);
-        const startVal = Math.max(prev, whole);
-        return Number(Math.min(maxWithinWhole, startVal + 0.00015 * dtSec * 60).toFixed(6));
-      });
-      setDisplayDeviceCachePercent((prev) => smoothStepPercent(prev, targetDeviceRef.current, dtSec));
-      rafId = requestAnimationFrame(animate);
-    };
-    rafId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(rafId);
+    const onUnload = (e: BeforeUnloadEvent) => { if (loading) e.preventDefault(); };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
   }, [loading]);
 
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (loading) {
-        e.preventDefault();
-      }
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [loading]);
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
-
-  const handleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const val = e.target.value;
-    if (val === "__custom__") {
-      setIsCustomGenre(true);
-      setSelectedCategoryId("");
-      setFormData((prev) => ({ ...prev, genre: "" }));
-      return;
-    }
-    setIsCustomGenre(false);
-    setSelectedCategoryId(val);
-    const chosen = categories.find((c) => c._id === val);
-    setFormData((prev) => ({ ...prev, genre: chosen ? chosen.name : "" }));
+  const handleConfirmLeave = async () => {
+    if (isCancellingLeave) return;
+    setIsCancellingLeave(true);
+    const uid = uploadIdRef.current;
+    uploadIdRef.current = null;
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    if (uid) { try { await fetch(`/api/upload?uploadId=${encodeURIComponent(uid)}`, { method: "DELETE", cache: "no-store", keepalive: true }); } catch {} }
+    if (!mountedRef.current) return;
+    setLoading(false); setLeaveModalOpen(false); setIsCancellingLeave(false);
+    router.push("/dashboard");
   };
 
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setVideoFile(file);
-    setVideoDuration("0:00");
-    setVideoWidth(0);
-    setVideoHeight(0);
-    const tempUrl = URL.createObjectURL(file);
-    const tempVideo = document.createElement("video");
-    tempVideo.preload = "metadata";
-    tempVideo.onloadedmetadata = () => {
-      const totalSec = Math.floor(tempVideo.duration || 0);
-      setVideoWidth(Number(tempVideo.videoWidth || 0));
-      setVideoHeight(Number(tempVideo.videoHeight || 0));
-      const h = Math.floor(totalSec / 3600), m = Math.floor((totalSec % 3600) / 60), s = totalSec % 60;
+    setVideoFile(file); setVideoDuration("0:00");
+    const url = URL.createObjectURL(file);
+    const vid = document.createElement("video");
+    vid.preload = "metadata";
+    vid.onloadedmetadata = () => {
+      const sec = Math.floor(vid.duration || 0);
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
       setVideoDuration(h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`);
-      revokeLocalVideoUrl(tempUrl);
+      revokeLocalVideoUrl(url);
     };
-    tempVideo.onerror = () => {
-      setVideoDuration("0:00");
-      setVideoWidth(0);
-      setVideoHeight(0);
-      revokeLocalVideoUrl(tempUrl);
-    };
-    tempVideo.src = tempUrl;
+    vid.onerror = () => { setVideoDuration("0:00"); revokeLocalVideoUrl(url); };
+    vid.src = url;
   };
 
   const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setCoverFile(file);
-    const reader = new FileReader();
-    reader.onloadend = () => setCoverPreview(reader.result as string);
-    reader.readAsDataURL(file);
+    const r = new FileReader();
+    r.onloadend = () => setCoverPreview(r.result as string);
+    r.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!videoFile) {
-      setError(tr("Илтимос, видеофайлни танланг", "Iltimos, videofaylni tanlang", "Пожалуйста, выберите видеофайл", "Please select a video file"));
-      return;
-    }
+    if (!videoFile) { setError(tr("Илтимос, видеофайлни танланг", "Iltimos, videofaylni tanlang", "Пожалуйста, выберите видеофайл", "Please select a video file")); return; }
     const authorId = session?.user?.id;
-    if (!authorId) {
-      setError(tr("Фойдаланувчи авторизациядан ўтмаган", "Foydalanuvchi avtorizatsiyadan o'tmagan", "Пользователь не авторизован", "User not authorized"));
-      return;
-    }
-    if (cleanupActiveRef.current) {
-      cleanupActiveRef.current();
-      cleanupActiveRef.current = null;
-    }
-    const chosenCategory = !isCustomGenre && selectedCategoryId
-      ? categories.find((c) => c._id === selectedCategoryId)
-      : undefined;
-    const resolvedGenre = (chosenCategory?.name || formData.genre || "").trim();
+    if (!authorId) { setError(tr("Фойдаланувчи авторизациядан ўтмаган", "Foydalanuvchi avtorizatsiyadan o'tmagan", "Пользователь не авторизован", "User not authorized")); return; }
+    cleanupRef.current?.();
+
+    const cat = !isCustomGenre && selectedCategoryId ? categories.find((c) => c._id === selectedCategoryId) : undefined;
+    const genre = (cat?.name || formData.genre || "").trim();
     const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const shouldConvertOnSubmit = evaluateVideoConversionNeed(videoFile, videoWidth, videoHeight);
+    const shouldConv = needsConvFile(videoFile);
+    needsConvRef.current = shouldConv;
+    uploadIdRef.current = uploadId;
+    resetAll();
+    setLoading(true); setLeaveModalOpen(false); setError(null);
 
-    targetUploadRef.current = 0;
-    confirmedWholePercentRef.current = 0;
-    targetConversionRef.current = 0;
-    targetDeviceRef.current = 0;
-    setLoading(true);
-    setIsServerProcessing(false);
-    setTelegramDone(false);
-    setIsSavingToDevice(false);
-    setDeviceCachePercent(0);
-    setDisplayDeviceCachePercent(0);
-    setServerStage(shouldConvertOnSubmit ? "converting" : "sending_telegram");
-    setServerPercent(0);
-    setDisplayConversionPercent(0);
-    setUploadProgress(0);
-    setDisplayProgress(0);
-    setError(null);
-
-    let pollTimeout: ReturnType<typeof setTimeout> | null = null;
-    let pollController: AbortController | null = null;
-    let isFinalizing = false;
-    let pollStopped = false;
-
-    const stopServerPolling = () => {
-      pollStopped = true;
-      if (pollTimeout) {
-        clearTimeout(pollTimeout);
-        pollTimeout = null;
-      }
-      if (pollController) {
-        pollController.abort();
-        pollController = null;
-      }
-    };
-
-    const uploadFormData = new FormData();
-    uploadFormData.append("file", videoFile);
-    uploadFormData.append("type", "video");
-    if (coverFile) uploadFormData.append("cover", coverFile);
-
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollCtrl: AbortController | null = null;
+    let doneFlag = false, stopPoll = false;
+    const stopPolling = () => { stopPoll = true; if (pollTimer) clearTimeout(pollTimer); pollCtrl?.abort(); };
     const xhr = new XMLHttpRequest();
-    const cleanup = () => {
-      stopServerPolling();
-      try { xhr.abort(); } catch {}
-    };
-    cleanupActiveRef.current = cleanup;
+    const cleanup = () => { stopPolling(); try { xhr.abort(); } catch {} };
+    cleanupRef.current = cleanup;
 
-    const finalizeVideoCreation = async (uploadResult: { messageId?: number; telegramMessageId?: number; fileId?: string; url?: string; name?: string }) => {
-      if (isFinalizing || !isMountedRef.current) return;
-      isFinalizing = true;
-      stopServerPolling();
+    const finalize = async (resData: any) => {
+      if (doneFlag || !mountedRef.current) return;
+      doneFlag = true; stopPolling(); uploadIdRef.current = null;
       try {
-        const msgId = uploadResult.messageId || uploadResult.telegramMessageId;
+        const msgId = resData.messageId || resData.telegramMessageId;
         if (!msgId) throw new Error("Сервер не вернул messageId загруженного видео");
-        setTelegramDone(true);
-        confirmedWholePercentRef.current = 100;
-        setServerPercent(100);
-        setDisplayConversionPercent(100);
-        setUploadProgress(100);
-        setIsSavingToDevice(true);
-        setDeviceCachePercent(0.0001);
-
-        const generatedTelegramUrl = uploadResult.url || `https://t.me/uzbekistonovozi_video/${msgId}`;
-        const result = await createVideoAction({
-          title: formData.title,
-          singer: formData.singer,
-          genre: resolvedGenre,
-          categoryId: chosenCategory?._id,
-          categorySlug: chosenCategory?.slug,
-          duration: videoDuration,
-          cover: coverPreview || "/default-cover.webp",
-          telegramUrl: generatedTelegramUrl,
-          authorId,
-          fileId: uploadResult.fileId || generatedTelegramUrl,
-        } as any);
-
-        if (!result || !result.success) {
-          throw new Error(result?.errorCode || "Server error");
-        }
-        const createdVideoId = String((result as any).videoId || (result as any)._id || (result as any).id || "").trim();
-        console.info("🆔 [NEW VIDEO] Итоговый ID записи в БД:", { createdVideoId, result });
-        if (!isMountedRef.current) return;
-        setDeviceCachePercent(45);
-
-        const lowerOrig = videoFile.name.toLowerCase();
-        const isDirectStreamable =
-          lowerOrig.endsWith(".mp4") ||
-          lowerOrig.endsWith(".mkv") ||
-          videoFile.type === "video/mp4" ||
-          videoFile.type === "video/x-matroska";
-
-        if (createdVideoId && videoFile && isDirectStreamable) {
-          await precacheUploadedVideo(createdVideoId, videoFile);
-        } else if (!createdVideoId) {
-          console.warn("⚠️ [NEW VIDEO] Не получен createdVideoId — локальное предкэширование пропущено");
-        }
-
-        if (!isMountedRef.current) return;
-        setDeviceCachePercent(100);
-        setDisplayDeviceCachePercent(100);
+        setStageReal({ upload: 100, ...(shouldConv ? { conv: 100 } : {}), prep: 100, send: 100 });
+        setTelegramDone(true); setIsSavingToDevice(true);
+        const tgUrl = resData.url || `https://t.me/uzbekistonovozi_video/${msgId}`;
+        const created = await createVideoAction({ title: formData.title, singer: formData.singer, genre, categoryId: cat?._id, categorySlug: cat?.slug, duration: videoDuration, cover: coverPreview || "/default-cover.webp", telegramUrl: tgUrl, authorId, fileId: resData.fileId || tgUrl } as any);
+        if (!created?.success) throw new Error(created?.errorCode || "Server error");
+        const vidId = String((created as any).videoId || (created as any)._id || (created as any).id || "").trim();
+        if (mountedRef.current && vidId && (videoFile.name.toLowerCase().endsWith(".mp4") || videoFile.type === "video/mp4")) await precacheUploadedVideo(vidId, videoFile);
+        if (!mountedRef.current) return;
+        setStageReal({ dev: 100 }); setIsSavingToDevice(false);
         await new Promise((r) => setTimeout(r, 250));
-        if (!isMountedRef.current) return;
-        setLoading(false);
-        setSuccessModal(true);
-        redirectTimerRef.current = setTimeout(() => {
-          router.push("/dashboard");
-          router.refresh();
-        }, 1500);
+        if (!mountedRef.current) return;
+        setLoading(false); setSuccessModal(true);
+        redirectRef.current = setTimeout(() => { router.push("/dashboard"); router.refresh(); }, 1500);
       } catch (err: unknown) {
-        if (!isMountedRef.current) return;
-        setIsSavingToDevice(false);
-        setError(err instanceof Error ? err.message : "Произошла ошибка при сохранении видео");
-        setLoading(false);
-      } finally {
-        if (cleanupActiveRef.current === cleanup) cleanupActiveRef.current = null;
-      }
+        if (!mountedRef.current) return;
+        setIsSavingToDevice(false); setError(err instanceof Error ? err.message : "Ошибка сохранения"); setLoading(false);
+      } finally { if (cleanupRef.current === cleanup) cleanupRef.current = null; }
     };
 
-    const startServerPolling = () => {
-      if (isFinalizing || pollStopped || !isMountedRef.current) return;
-      setUploadProgress(100);
-      setIsServerProcessing(true);
-      setServerStage(shouldConvertOnSubmit ? "converting" : "sending_telegram");
-      if (pollTimeout) return;
-      const tick = async () => {
-        if (isFinalizing || pollStopped || !isMountedRef.current) return;
-        if (pollController) pollController.abort();
-        pollController = new AbortController();
+    const applyStage = (stage: string, pctRaw?: unknown) => {
+      if (!mountedRef.current) return;
+      const pct = typeof pctRaw === "number" || typeof pctRaw === "string" ? clampPct(pctRaw) : undefined;
+      if (stage === "converting") { setServerStage("converting"); setStageReal({ upload: 100, ...(pct !== undefined ? { conv: pct } : {}) }); }
+      else if (stage === "preparing_telegram") { setServerStage("preparing_telegram"); setStageReal({ upload: 100, ...(shouldConv ? { conv: 100 } : {}), ...(pct !== undefined ? { prep: pct } : {}) }); }
+      else if (stage === "sending_telegram") { setServerStage("sending_telegram"); setStageReal({ upload: 100, ...(shouldConv ? { conv: 100 } : {}), prep: 100, ...(pct !== undefined ? { send: pct } : {}) }); }
+    };
+
+    const startPolling = () => {
+      if (doneFlag || stopPoll || !mountedRef.current) return;
+      setStageReal({ upload: 100 }); setIsServerProcessing(true);
+      setServerStage((prev) => {
+        const next = prev === "preparing_telegram" || prev === "sending_telegram" ? prev : shouldConv ? "converting" : "preparing_telegram";
+        applyStage(next); return next;
+      });
+      if (pollTimer) return;
+      const poll = async () => {
+        if (doneFlag || stopPoll || !mountedRef.current) return;
+        pollCtrl?.abort(); pollCtrl = new AbortController();
         try {
-          const res = await fetch(`/api/upload/progress/${uploadId}`, { cache: "no-store", signal: pollController.signal });
-          if (!isMountedRef.current || pollStopped) return;
-          if (res.ok) {
-            const data = await res.json();
-            if (!isMountedRef.current || pollStopped) return;
-            if (data.stage === "error") {
-              stopServerPolling();
-              setError(data.detail || "Ошибка обработки видео на сервере");
-              setLoading(false);
-              return;
-            }
-            if (data.stage === "sending_telegram") setServerStage("sending_telegram");
-            else if (data.stage === "converting") setServerStage("converting");
-            if (typeof data.percent === "number" && !Number.isNaN(data.percent)) {
-              const nextServerPct = Math.max(0, Math.min(100, data.percent));
-              setServerPercent((prev) => {
-                const updated = Math.max(prev, nextServerPct);
-                const nextWhole = updated >= 100 ? 100 : Math.floor(updated);
-                if (nextWhole > confirmedWholePercentRef.current) {
-                  confirmedWholePercentRef.current = nextWhole;
-                  setDisplayConversionPercent((cur) => Math.max(cur, nextWhole));
-                }
-                return updated;
-              });
-            }
-            if (data.stage === "done" && data.result) {
-              await finalizeVideoCreation(data.result);
-              return;
-            }
+          const r = await fetch(`/api/upload/progress/${uploadId}`, { cache: "no-store", signal: pollCtrl.signal });
+          if (r.ok && mountedRef.current && !stopPoll) {
+            const d = await r.json();
+            if (d.stage === "error") { stopPolling(); uploadIdRef.current = null; setError(d.detail || "Ошибка обработки"); setLoading(false); return; }
+            if (d.stage === "done" && d.result) { await finalize(d.result); return; }
+            if (typeof d.stage === "string") applyStage(d.stage, d.percent);
           }
-        } catch (err: any) {
-          if (err?.name === "AbortError") return;
-        }
-        if (!isFinalizing && !pollStopped && isMountedRef.current) {
-          pollTimeout = setTimeout(tick, 1300);
-        }
+        } catch (err: any) { if (err?.name === "AbortError") return; }
+        if (!doneFlag && !stopPoll && mountedRef.current) pollTimer = setTimeout(poll, 1200);
       };
-      void tick();
+      void poll();
     };
 
+    const fd = new FormData();
+    fd.append("file", videoFile); fd.append("type", "video");
+    if (coverFile) fd.append("cover", coverFile);
     xhr.open("POST", "/api/upload", true);
     xhr.setRequestHeader("x-upload-id", uploadId);
     xhr.timeout = 0;
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable || !isMountedRef.current) return;
-      if (event.loaded >= event.total) {
-        startServerPolling();
-        return;
-      }
-      setUploadProgress(Number(((event.loaded / event.total) * 100).toFixed(4)));
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable || !mountedRef.current) return;
+      if (ev.loaded >= ev.total) { startPolling(); return; }
+      setStageReal({ upload: Math.min(99.9999, (ev.loaded / ev.total) * 100) });
     };
-    xhr.upload.onload = () => {
-      if (isMountedRef.current) startServerPolling();
-    };
+    xhr.upload.onload = () => { if (mountedRef.current) startPolling(); };
     xhr.onload = async () => {
-      if (!isMountedRef.current) return;
-      if (xhr.status === 202) {
-        startServerPolling();
-        return;
-      }
-      stopServerPolling();
+      if (!mountedRef.current) return;
+      if (xhr.status === 202) { startPolling(); return; }
+      stopPolling(); uploadIdRef.current = null;
       if (xhr.status === 200) {
         try {
-          const uploadData = JSON.parse(xhr.responseText);
-          if (!uploadData.success || !uploadData.messageId) throw new Error(uploadData.error || "Ошибка загрузки файла в Telegram");
-          await finalizeVideoCreation(uploadData);
-        } catch (err: unknown) {
-          if (!isMountedRef.current) return;
-          setError(err instanceof Error ? err.message : "Произошла ошибка");
-          setLoading(false);
-        }
+          const d = JSON.parse(xhr.responseText);
+          if (d.cancelled) { setLoading(false); return; }
+          if (!d.success || !d.messageId) throw new Error(d.error || "Ошибка Telegram");
+          await finalize(d);
+        } catch (err: unknown) { if (mountedRef.current) { setError(err instanceof Error ? err.message : "Ошибка"); setLoading(false); } }
       } else {
-        try {
-          setError(JSON.parse(xhr.responseText).error || "Ошибка загрузки видео");
-        } catch {
-          setError("Ошибка загрузки видео на сервер");
-        }
+        try { setError(JSON.parse(xhr.responseText).error || "Ошибка загрузки"); } catch { setError("Ошибка загрузки видео на сервер"); }
         setLoading(false);
       }
     };
-    xhr.onerror = () => {
-      stopServerPolling();
-      if (!isMountedRef.current) return;
-      setError("Произошла сетевая ошибка при загрузке");
-      setLoading(false);
-    };
-    xhr.send(uploadFormData);
+    xhr.onerror = () => { stopPolling(); uploadIdRef.current = null; setError("Произошла сетевая ошибка при загрузке"); setLoading(false); };
+    xhr.send(fd);
   };
 
-  const GradientBorder = () => (
-    <div
-      className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none"
-      style={{
-        padding: "2px",
-        background: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)",
-        WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-        WebkitMaskComposite: "xor",
-        maskComposite: "exclude",
-      }}
-    />
-  );
+  const convDone = !needsConversion || realPct.conv >= 100 || serverStage !== "converting" || telegramDone;
+  const prepDone = realPct.prep >= 100 || serverStage === "sending_telegram" || telegramDone;
+  const upTextVal = isServerProcessing ? 100 : realPct.upload;
+  const upBarVal = isServerProcessing ? 100 : barWidth(realPct.upload);
 
-  const formattedServerUploadPercent = formatPercentComma(displayProgress);
-  const formattedConversionPercent = formatPercentComma(displayConversionPercent);
-  const formattedDevicePercent = formatPercentComma(displayDeviceCachePercent);
-  const showBottomConversionCounter = Boolean(loading && isServerProcessing);
-  const isActuallyConverting = needsConversion || serverStage === "converting";
-  const directPassLabel = isMkvFile(videoFile)
-    ? tr("Тайёр .mkv файл текширилди. Конвертациясиз Telegram каналга юборилмоқда...", "Tayyor .mkv fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuborilmoqda...", "Готовый .mkv файл проверен. Отправляется в Telegram-канал без конвертации...", "Ready .mkv file verified. Sending to Telegram channel without conversion...")
-    : tr("Тайёр .mp4 файл текширилди. Конвертациясиз Telegram каналга юборилади...", "Tayyor .mp4 fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuboriladi...", "Готовый .mp4 файл проверен. Файл отправляется в Telegram-канал без конвертации...", "Ready .mp4 file verified. Sending to Telegram channel without conversion...");
+  const Border = () => <div className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none" style={{ padding: "2px", background: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" }} />;
+  const BarRow = ({ label, pctReal, bar, color, icon }: { label: string; pctReal: number; bar: number; color: string; icon?: any }) => (
+    <div className="pt-2 border-t border-neutral-800/80 space-y-1.5">
+      <div className="flex items-center justify-between text-xs"><span className="flex items-center gap-1.5">{icon}<span>{label}</span></span><span className="font-bold tabular-nums">{fmtComma(pctReal, tick, bar * 100)}%</span></div>
+      <div className="w-full bg-neutral-900 rounded-full h-2.5 overflow-hidden border border-neutral-800"><div className={`${color} h-full transition-all duration-150`} style={{ width: `${bar}%` }} /></div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white p-6 md:p-12 relative font-sans">
       <div className="max-w-3xl mx-auto space-y-6">
-        <div>
-          <div className="relative rounded-xl inline-block group">
-            <Link href="/dashboard" className="relative z-10 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-neutral-400 hover:text-white text-sm bg-neutral-950 transition">
-              <ArrowLeft size={16} />
-              <span>{tr("Орқага қайтиш", "Orqaga qaytish", "Вернуться назад", "Back to dashboard")}</span>
-            </Link>
-            <GradientBorder />
-          </div>
-        </div>
-        {error && (
-          <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl text-sm flex items-center gap-2">
-            <AlertCircle size={16} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        <div><div className="relative rounded-xl inline-block group"><button type="button" onClick={() => (loading ? setLeaveModalOpen(true) : router.push("/dashboard"))} className="relative z-10 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-neutral-400 hover:text-white text-sm bg-neutral-950 transition cursor-pointer"><ArrowLeft size={16} /><span>{tr("Орқага қайтиш", "Orqaga qaytish", "Вернуться назад", "Back to dashboard")}</span></button><Border /></div></div>
+        {error && <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl text-sm flex items-center gap-2"><AlertCircle size={16} className="shrink-0" /><span>{error}</span></div>}
         <form onSubmit={handleSubmit} className="space-y-6 bg-neutral-900 border border-neutral-800 rounded-2xl p-6 md:p-10 shadow-xl">
-          <div>
-            <h1 className="text-lg sm:text-xl text-amber-400 mb-1">{tr("Янги видео клип қўшиш", "Yangi video klip qo'shish", "Добавить новый видеоклип", "Add new video clip")}</h1>
-            <p className="text-sm text-neutral-400 mb-4">{tr("Видеофайлни телефон ёки компютерингиздан танланг.", "Videofaylni telefon yoki kompyuteringizdan tanlang.", "Выберите видеофайл с телефона или компьютера.", "Select a video file from your phone or computer.")}</p>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видео номи", "Video nomi", "Название видео", "Video title")} *</label>
-            <input type="text" name="title" required disabled={loading} placeholder={tr("Масалан: Konsert 2026", "Masalan: Konsert 2026", "Например: Концерт 2026", "Example: Concert 2026")} value={formData.title} onChange={handleChange} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Ижрочи / Хонанда", "Ijrochi / Xonanda", "Исполнитель / Певец", "Singer")} *</label>
-            <input type="text" name="singer" required disabled={loading} placeholder={tr("Фарруҳ Закиров", "Farruh Zakirov", "Фаррух Закиров", "Farruh Zakirov")} value={formData.singer} onChange={handleChange} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" />
-          </div>
-          <div className="space-y-2">
-            <label className="block text-sm font-medium text-neutral-300">{tr("Жанр / Категория", "Janr / Kategoriya", "Жанр / Категория", "Genre / Category")}</label>
-            {categories.length > 0 && (
-              <select
-                value={isCustomGenre ? "__custom__" : selectedCategoryId}
-                onChange={handleCategoryChange}
-                disabled={loading}
-                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-amber-400 transition disabled:opacity-50"
-              >
-                <option value="">{tr("Категорияни танланг", "Kategoriyani tanlang", "Выберите категорию", "Select category")}</option>
-                {categories.map((cat) => (
-                  <option key={cat._id} value={cat._id}>{cat.name}</option>
-                ))}
-                <option value="__custom__">{tr("Бошқа жанр...", "Boshqa janr...", "Другой жанр...", "Other genre...")}</option>
-              </select>
-            )}
-            {(isCustomGenre || categories.length === 0) && (
-              <input
-                type="text"
-                name="genre"
-                disabled={loading}
-                placeholder={tr("Масалан: Live, Clip", "Masalan: Live, Clip", "Например: Live, Clip", "Example: Live, Clip")}
-                value={formData.genre}
-                onChange={handleChange}
-                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50"
-              />
-            )}
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видео муқоваси (расм)", "Video muqovasi (rasm)", "Обложка видео (изображение)", "Video cover (image)")}</label>
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 relative rounded-xl bg-neutral-950 border border-neutral-800 overflow-hidden flex items-center justify-center shrink-0">
-                {coverPreview ? <img src={coverPreview} alt="Preview" className="absolute inset-0 w-full h-full object-cover" /> : <ImageIcon className="w-5 h-5 text-neutral-600" />}
-              </div>
-              <div className={`relative rounded-xl inline-block group ${loading ? "opacity-50 pointer-events-none" : ""}`}>
-                <label className="relative z-10 cursor-pointer bg-neutral-950 text-neutral-300 hover:text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block">
-                  <span>{tr("Муқова танлаш", "Muqova tanlash", "Выбрать обложку", "Select cover")}</span>
-                  <input type="file" accept="image/*" disabled={loading} className="hidden" onChange={handleCoverChange} />
-                </label>
-                <GradientBorder />
-              </div>
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2 whitespace-pre-line">{tr("Видеофайл тез юкланиши учун, видео .mp4 ва MKV (1280x720) форматида юклаш тавсия қилинади.\nБошқа видео формат, автоматик равишда MP-4 форматига конвертация қилинади.\nДиққат! Конвертация вақт талаб қилади. Конвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun,video .mp4 va MKV (1280x720) formatida yuklash tafsiya qilinadi. \nBoshqa video format, avtomatik ravishda MP-4 formatiga konvertasiya qilinadi.\nDiqqat! Konvertasiya vaqt talab qiladi. Konvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, рекомендуем загружать своё видео в формате .mp4 и MKV (1280x720). \nПри другом формате будет сделано авто-конвертация в МР-4.\nВнимание! Конвертация требует время. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 and MKV (1280x720) format. \nIf it’s in another format, auto‑conversion will be performed.\nDo not close the tab during the process.")} *</label>
-            <div className="flex items-center gap-4 bg-neutral-950 border border-neutral-800 rounded-xl p-4">
-              <div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-amber-400 shrink-0"><Film size={20} /></div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-white truncate">{videoFile ? videoFile.name : tr("Файл танланмаган", "Fayl tanlanmagan", "Файл не выбран", "No file selected")}</p>
-                <p className="text-xs text-neutral-500">{videoFile ? `${(videoFile.size / (1024 * 1024)).toFixed(2)} MB • ${videoDuration}` : tr("Ҳажми чекланган (2 ГБ гача)", "Hajmi cheklangan (2 GB gacha)", "Ограничение (до 2 ГБ)", "Limit to 2 GB")}</p>
-              </div>
-              <label className={`cursor-pointer bg-neutral-900 hover:bg-neutral-800 text-amber-400 text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block shrink-0 ${loading ? "opacity-50 pointer-events-none" : ""}`}>
-                <span>{tr("Видео танлаш", "Video tanlash", "Выбрать видео", "Select video")}</span>
-                <input type="file" accept="video/*" required disabled={loading} className="hidden" onChange={handleVideoChange} />
-              </label>
-            </div>
-          </div>
+          <div><h1 className="text-lg sm:text-xl text-amber-400 mb-1">{tr("Янги видео клип қўшиш", "Yangi video klip qo'shish", "Добавить новый видеоклип", "Add new video clip")}</h1><p className="text-sm text-neutral-400 mb-4">{tr("Видеофайлни телефон ёки компютерингиздан танланг.", "Videofaylni telefon yoki kompyuteringizdan tanlang.", "Выберите видеофайл с телефона или компьютера.", "Select a video file from your phone or computer.")}</p></div>
+          <div><label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видео номи", "Video nomi", "Название видео", "Video title")} *</label><input type="text" name="title" required disabled={loading} placeholder={tr("Масалан: Konsert 2026", "Masalan: Konsert 2026", "Например: Концерт 2026", "Example: Concert 2026")} value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" /></div>
+          <div><label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Ижрочи / Хонанда", "Ijrochi / Xonanda", "Исполнитель / Певец", "Singer")} *</label><input type="text" name="singer" required disabled={loading} placeholder={tr("Фарруҳ Закиров", "Farruh Zakirov", "Фаррух Закиров", "Farruh Zakirov")} value={formData.singer} onChange={(e) => setFormData({ ...formData, singer: e.target.value })} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" /></div>
+          <div className="space-y-2"><label className="block text-sm font-medium text-neutral-300">{tr("Жанр / Категория", "Janr / Kategoriya", "Жанр / Категория", "Genre / Category")}</label>{categories.length > 0 && <select value={isCustomGenre ? "__custom__" : selectedCategoryId} onChange={(e) => { const v = e.target.value; if (v === "__custom__") { setIsCustomGenre(true); setSelectedCategoryId(""); setFormData((p) => ({ ...p, genre: "" })); } else { setIsCustomGenre(false); setSelectedCategoryId(v); const c = categories.find((x) => x._id === v); setFormData((p) => ({ ...p, genre: c ? c.name : "" })); } }} disabled={loading} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-amber-400 transition disabled:opacity-50"><option value="">{tr("Категорияни танланг", "Kategoriyani tanlang", "Выберите категорию", "Select category")}</option>{categories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}<option value="__custom__">{tr("Бошқа жанр...", "Boshqa janr...", "Другой жанр...", "Other genre...")}</option></select>}{(isCustomGenre || categories.length === 0) && <input type="text" name="genre" disabled={loading} placeholder={tr("Масалан: Live, Clip", "Masalan: Live, Clip", "Например: Live, Clip", "Example: Live, Clip")} value={formData.genre} onChange={(e) => setFormData({ ...formData, genre: e.target.value })} className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-3 text-white text-sm placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition disabled:opacity-50" />}</div>
+          <div><label className="block text-sm font-medium text-neutral-300 mb-2">{tr("Видео муқоваси (расм)", "Video muqovasi (rasm)", "Обложка видео (изображение)", "Video cover (image)")}</label><div className="flex items-center gap-4"><div className="w-14 h-14 relative rounded-xl bg-neutral-950 border border-neutral-800 overflow-hidden flex items-center justify-center shrink-0">{coverPreview ? <img src={coverPreview} alt="Preview" className="absolute inset-0 w-full h-full object-cover" /> : <ImageIcon className="w-5 h-5 text-neutral-600" />}</div><div className={`relative rounded-xl inline-block group ${loading ? "opacity-50 pointer-events-none" : ""}`}><label className="relative z-10 cursor-pointer bg-neutral-950 text-neutral-300 hover:text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block"><span>{tr("Муқова танлаш", "Muqova tanlash", "Выбрать обложку", "Select cover")}</span><input type="file" accept="image/*" disabled={loading} className="hidden" onChange={handleCoverChange} /></label><Border /></div></div></div>
+          <div><label className="block text-sm font-medium text-neutral-300 mb-2 whitespace-pre-line">{tr("Видеофайл тез юкланиши учун, видео .mp4 (1280x720) форматида юклаш тавсия қилинади.\nБошқа видео формат автоматик равишда MP-4 форматига конвертация қилинади ва 5 дақиқадан 20 дақиқагача вақт талаб қилиши мумкин.\nДиққат! Конвертация тезлиги, Сизнинг ускунангиз ва интернет тезлигига боғлиқ.\nКонвертация тугамагунча, Саҳифани ёпманг.", "Videofayl tez yuklanishi uchun, video .mp4 (1280x720) formatida yuklash tafsiya qilinadi. \nBoshqa video format avtomatik ravishda MP-4 formatiga konvertasiya qilinadi va 5 daqiqadan 20 daqiqagacha vaqt talab qilishi mumkin.\nDiqqat! Konvertasiya tezligi, Sizning yskynangiz va internet tezligiga bogliq.\nKonvertasiya tugamaguncha, Sahifani yopmang.", "Для быстрой загрузки Видеофайла, рекомендуем загружать своё видео в формате .mp4 (1280x720). \nПри другом формате будет сделано авто-конвертация в МР-4.\nВнимание! Процесс Конвертации может потребовать от 5 до 20 минут времени. Не закрывайте вкладку во время процесса конвертации.", "For fast video file loading, it must be in .mp4 (1280x720) format. \nIf it’s in another format, auto‑conversion will be performed.\nDo not close the tab during the process.")}</label><div className="flex items-center gap-4 bg-neutral-950 border border-neutral-800 rounded-xl p-4"><div className="w-10 h-10 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center text-amber-400 shrink-0"><Film size={20} /></div><div className="flex-1 min-w-0"><p className="text-sm text-white truncate">{videoFile ? videoFile.name : tr("Файл танланмаган", "Fayl tanlanmagan", "Файл не выбран", "No file selected")}</p><p className="text-xs text-neutral-500">{videoFile ? `${(videoFile.size / (1024 * 1024)).toFixed(2)} MB • ${videoDuration}` : tr("Ҳажми чекланган (2 ГБ гача)", "Hajmi cheklangan (2 GB gacha)", "Ограничение (до 2 ГБ)", "Limit to 2 GB")}</p></div><label className={`cursor-pointer bg-neutral-900 hover:bg-neutral-800 text-amber-400 text-xs font-semibold px-4 py-2.5 rounded-xl transition inline-block shrink-0 ${loading ? "opacity-50 pointer-events-none" : ""}`}><span>{tr("Видео танлаш", "Video tanlash", "Выбрать видео", "Select video")}</span><input type="file" accept="video/*" required disabled={loading} className="hidden" onChange={handleVideoChange} /></label></div></div>
+
           {loading && (
             <div className="space-y-3 bg-neutral-950 border border-neutral-800 p-4 rounded-xl">
               <div className="space-y-2">
-                <div className="flex justify-between text-xs text-neutral-300">
-                  <span>
-                    {isServerProcessing
-                      ? isActuallyConverting
-                        ? tr("Файл текширилди. .mp4 форматига Конвертация қилиш керак...", "Fayl tekshirildi. .mp4 formatiga Konvertatsiya qilish kerak...", "Файл проверен. Необходимо Выполнить конвертацию в формат .mp4...", "File verified. Converting to .mp4...")
-                        : directPassLabel
-                      : tr("Файл текширилмоқда...", "Fayl tekshirilmoqda...", "Проверка файла...", "Checking the file...")}
-                  </span>
-                  <span className="font-bold text-amber-400 tabular-nums">{formattedServerUploadPercent}%</span>
-                </div>
-                <div className="w-full bg-neutral-900 rounded-full h-3 overflow-hidden border border-neutral-800">
-                  <div className="bg-amber-400 h-full" style={{ width: `${displayProgress}%` }} />
-                </div>
+                <div className="flex justify-between text-xs text-neutral-300"><span>{isServerProcessing ? (needsConversion ? tr("Файл текширилди. .mp4 форматига Конвертация қилиш керак...", "Fayl tekshirildi. .mp4 formatiga Konvertatsiya qilish kerak...", "Файл проверен. Необходимо Выполнить конвертацию в формат .mp4...", "File verified. Converting to .mp4...") : tr("Тайёр .mp4 файл текширилди. Конвертациясиз Telegram каналга юборилади...", "Tayyor .mp4 fayl tekshirildi. Konvertatsiyasiz Telegram kanalga yuboriladi...", "Готовый .mp4 файл проверен. Файл отправляется в Telegram-канал без конвертации...", "Ready .mp4 file verified. Sending to Telegram channel without conversion...")) : tr("Файл текширилмоқда...", "Fayl tekshirilmoqda...", "Проверка файла...", "Checking the file...")}</span><span className="font-bold text-amber-400 tabular-nums">{isServerProcessing ? "100,0000" : fmtComma(upTextVal, tick, 11)}%</span></div>
+                <div className="w-full bg-neutral-900 rounded-full h-3 overflow-hidden border border-neutral-800"><div className="bg-amber-400 h-full transition-all duration-150" style={{ width: `${upBarVal}%` }} /></div>
               </div>
-              {showBottomConversionCounter && (
-                <div className="pt-2 border-t border-neutral-800/80 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs text-amber-300">
-                    <span>
-                      {telegramDone
-                        ? tr("Telegram каналга юборилди", "Telegram kanalga yuborildi", "Загрузка в Telegram завершена", "Telegram upload finished")
-                        : isActuallyConverting
-                        ? tr("MP-4 форматига Конвертация қилинмоқда. Конвертация жараёни... ", "MP-4 formatiga Konvertasiya qilinmoda. Konvertatsiya jarayoni... ", "Идёт конвертации... Идет конвертация в .mp4 формат", "Conversion progress...")
-                        : tr("Telegram каналга юборилмоқда...", "Telegram kanalga yuborilmoqda...", "Отправка в Telegram-канал...", "Sending to Telegram channel...")}
-                    </span>
-                    <span className="font-bold text-amber-400 tabular-nums">{formattedConversionPercent}%</span>
-                  </div>
-                  <div className="w-full bg-neutral-900 rounded-full h-2 overflow-hidden border border-neutral-800">
-                    <div className="bg-amber-400 h-full" style={{ width: `${displayConversionPercent}%` }} />
-                  </div>
-                </div>
-              )}
-              {(isSavingToDevice || telegramDone) && (
-                <div className="pt-2 border-t border-neutral-800/80 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs text-emerald-300">
-                    <span className="flex items-center gap-1.5">
-                      <HardDrive size={14} className="text-emerald-400 shrink-0" />
-                      <span>{tr("Қурилма хотирасига сақланмоқда...", "Qurilma xotirasiga saqlanmoqda...", "Сохранение на устройство пользователя...", "Saving to user device...")}</span>
-                    </span>
-                    <span className="font-bold text-emerald-400 tabular-nums">{formattedDevicePercent}%</span>
-                  </div>
-                  <div className="w-full bg-neutral-900 rounded-full h-2.5 overflow-hidden border border-neutral-800">
-                    <div className="bg-emerald-400 h-full" style={{ width: `${displayDeviceCachePercent}%` }} />
-                  </div>
-                </div>
-              )}
-              {isServerProcessing && !telegramDone && (
-                <p className="text-[11px] text-amber-300/80 pt-1">{tr("*Диққат! Фақат MP4 ва MKV (1280x720) файл Конвертациясиз тўғридан-тўғри юборилади. Бошқа форматлар - 720p H.264 форматига келтирилади. Саҳифани ёпманг.", "*Diqqat! Faqat MP4 va MKV (1280x720) fayl Konvertasiyasiz to'g'ridan-to'g'ri yuboriladi. Boshqa formatlar - 720p H.264 formatiga keltiriladi. Sahifani yopmang.", "*Внимание! Только MP4 и MKV (1280x720) файл отправляется напрямую без перекодирования. Несовместимый формат приводится к формату 720p H.264. Не закрывайте страницу.", "*Ready MP4 is sent directly without re-encoding. Incompatible formats are converted to 720p H.264. Do not close the page.")}</p>
-              )}
+              {isServerProcessing && needsConversion && <div className="text-amber-300"><BarRow label={convDone ? tr("MP-4 форматига Конвертация тугади", "MP-4 formatiga Konvertatsiya tugadi", "Конвертация в .mp4 завершена", "Conversion to .mp4 finished") : tr("MP-4 форматига Конвертация қилинмоқда. Конвертация жараёни...", "MP-4 formatiga Konvertatsiya qilinmoqda. Konvertatsiya jarayoni...", "Идёт конвертация... Идёт конвертация в .mp4 формат", "Conversion progress...")} pctReal={realPct.conv} bar={barWidth(realPct.conv)} color="bg-amber-400" /></div>}
+              {isServerProcessing && convDone && <div className="text-sky-300"><BarRow label={prepDone ? tr("Telegram каналга юборишга тайёрлаш тугади", "Telegram kanalga yuborishga tayyorlash tugadi", "Подготовка перед отправкой в Telegram завершена", "Pre-Telegram preparation finished") : tr("Telegram каналга юборишга тайёрланмоқда...", "Telegram kanalga yuborishga tayyorlanmoqda...", "Подготовка перед отправкой в Telegram...", "Preparing before sending to Telegram...")} pctReal={realPct.prep} bar={barWidth(realPct.prep)} color="bg-sky-400" icon={<Layers size={14} className="text-sky-400 shrink-0" />} /></div>}
+              {isServerProcessing && (serverStage === "sending_telegram" || telegramDone) && <div className="text-indigo-300"><BarRow label={telegramDone ? tr("Telegram каналга юборилди", "Telegram kanalga yuborildi", "Отправлено в Telegram-канал", "Sent to Telegram channel") : tr("Telegram каналга юборилмоқда...", "Telegram kanalga yuborilmoqda...", "Отправка в Telegram-канал...", "Sending to Telegram channel...")} pctReal={realPct.send} bar={barWidth(realPct.send)} color="bg-indigo-400" icon={<Send size={14} className="text-indigo-400 shrink-0" />} /></div>}
+              {(isSavingToDevice || telegramDone) && <div className="text-emerald-300"><BarRow label={tr("Қурилма хотирасига сақланмоқда...", "Qurilma xotirasiga saqlanmoqda...", "Сохранение на устройство пользователя...", "Saving to user device...")} pctReal={realPct.dev} bar={barWidth(realPct.dev)} color="bg-emerald-400" icon={<HardDrive size={14} className="text-emerald-400 shrink-0" />} /></div>}
+              {isServerProcessing && !telegramDone && <p className="text-[11px] text-amber-300/80 pt-1">{tr("*Диққат! Фақат 150 Мб MP4 файл Конвертациясиз тўғридан-тўғри юборилади. Бошқа форматлар - 720p H.264 форматига келтирилади. Саҳифани ёпманг.", "*Diqqat! Faqat 150Mb MP4 fayl Konvertasiyasiz to'g'ridan-to'g'ri yuboriladi. Boshqa formatlar - 720p formatiga keltiriladi. Sahifani yopmang.", "*Внимание! Только MP4 меньше 150 МБ отправляется напрямую. Несовместимые форматы приводятся к стандарту 720p. Не закрывайте страницу.", "*Compatible MP4 within size limit is sent directly; incompatible streams or other formats are standardized with a 720p ceiling and no upscaling. Do not close the page.")}</p>}
             </div>
           )}
-          <div className="pt-2 flex justify-end">
-            <div className={`relative rounded-xl inline-block group w-full ${loading ? "opacity-50 pointer-events-none" : ""}`}>
-              <button type="submit" disabled={loading} className="relative z-10 flex items-center justify-center gap-2 bg-neutral-950 text-amber-400 hover:text-amber-300 font-semibold px-6 py-3.5 rounded-xl transition w-full cursor-pointer">
-                {loading ? (
-                  <>
-                    <Loader2 size={18} className="animate-spin" />
-                    <span>
-                      {isSavingToDevice
-                        ? tr("Қурилмага сақланмоқда...", "Qurilmaga saqlanmoqda...", "Сохранение на устройство...", "Saving to device...")
-                        : isServerProcessing
-                        ? (isActuallyConverting ? tr("Конвертация қилинмоқда...", "Konvertatsiya qilinmoqda...", "Конвертация...", "Converting...") : tr("Telegram каналга юборилмоқда...", "Telegram kanalga yuborilmoqda...", "Отправка в Telegram-канал...", "Sending to Telegram channel..."))
-                        : tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Uploading...")}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Upload size={18} />
-                    <span>{tr("Видеони юклаш", "Videoni yuklash", "Загрузить видео", "Upload video")}</span>
-                  </>
-                )}
-              </button>
-              <GradientBorder />
-            </div>
-          </div>
+
+          <div className="pt-2 flex justify-end"><div className={`relative rounded-xl inline-block group w-full ${loading ? "opacity-50 pointer-events-none" : ""}`}><button type="submit" disabled={loading} className="relative z-10 flex items-center justify-center gap-2 bg-neutral-950 text-amber-400 hover:text-amber-300 font-semibold px-6 py-3.5 rounded-xl transition w-full cursor-pointer">{loading ? <><Loader2 size={18} /><span>{isSavingToDevice ? tr("Қурилмага сақланмоқда...", "Qurilmaga saqlanmoqda...", "Сохранение на устройство...", "Saving to device...") : isServerProcessing ? (needsConversion && !convDone ? tr("Конвертация қилинмоқда...", "Konvertatsiya qilinmoqda...", "Конвертация...", "Converting...") : tr("Telegram каналга юборилмоқда...", "Telegram kanalga yuborilmoqda...", "Отправка в Telegram-канал...", "Sending to Telegram channel...")) : tr("Юкланмоқда...", "Yuklanmoqda...", "Загрузка...", "Uploading...")}</span></> : <><Upload size={18} /><span>{tr("Видеони юклаш", "Videoni yuklash", "Загрузить видео", "Upload video")}</span></>}</button><Border /></div></div>
         </form>
       </div>
-      {successModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-emerald-500/30 rounded-2xl p-6 max-w-sm w-full text-center space-y-4">
-            <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
-            <h2 className="text-lg font-bold text-white">{tr("Видео муваффақиятли қўшилди!", "Video muvaffaqiyatli qo'shildi!", "Видео успешно добавлено!", "Video added successfully!")}</h2>
-            <p className="text-xs text-neutral-400">{tr("Кабинетга йўналтирилмоқда...", "Kabinetga yo'naltirilmoqda...", "Перенаправление в кабинет...", "Redirecting to dashboard...")}</p>
-          </div>
-        </div>
-      )}
+
+      {leaveModalOpen && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div className="bg-neutral-900 border border-amber-500/30 rounded-2xl p-6 max-w-md w-full space-y-4"><div className="flex items-center gap-2.5 text-amber-400"><AlertCircle size={22} className="shrink-0" /><h2 className="text-base font-bold">{tr("Конвертация ва юклаш тугалланмаган", "Konvertatsiya va yuklash tugallanmagan", "Конвертация и загрузка не завершены", "Conversion and upload not finished")}</h2></div><p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">{tr("Агар ҳозир чиқсангиз, конвертация/юклаш жараёни тўхтатилади ва маълумотлар сақланмайди. Чиқишни тасдиқлайсизми?", "Agar hozir chiqsangiz, konvertatsiya/yuklash jarayoni to'xtatiladi va ma'lumotlar saqlanmaydi. Chiqishni tasdiqlaysizmi?", "Если выйдете сейчас, процесс конвертации/загрузки будет остановлен, а данные не сохранятся. Подтверждаете выход?", "If you leave now, conversion/upload will be stopped and data will not be saved. Confirm exit?")}</p><div className="flex items-center justify-end gap-3 pt-2"><button type="button" disabled={isCancellingLeave} onClick={() => setLeaveModalOpen(false)} className="px-4 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50">{tr("Қолиш", "Qolish", "Остаться", "Stay")}</button><button type="button" disabled={isCancellingLeave} onClick={handleConfirmLeave} className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50">{isCancellingLeave && <Loader2 size={14} className="animate-spin" />}<span>{tr("Тўхтатиш ва чиқиш", "To'xtatish va chiqish", "Остановить и выйти", "Stop and exit")}</span></button></div></div></div>}
+      {successModal && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><div className="bg-neutral-900 border border-emerald-500/30 rounded-2xl p-6 max-w-sm w-full text-center space-y-4"><CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" /><h2 className="text-lg font-bold text-white">{tr("Видео муваффақиятли қўшилди!", "Video muvaffaqiyatli qo'shildi!", "Видео успешно добавлено!", "Video added successfully!")}</h2><p className="text-xs text-neutral-400">{tr("Кабинетга йўналтирилмоқда...", "Kabinetga yo'naltirilmoqda...", "Перенаправление в кабинет...", "Redirecting to dashboard...")}</p></div></div>}
     </div>
   );
 }
