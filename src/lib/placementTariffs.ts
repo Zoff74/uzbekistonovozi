@@ -1,4 +1,3 @@
-"use server";
 import { Types } from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
 import { Track } from "@/models/Track";
