@@ -1,4 +1,3 @@
-//src\app\api\videos\stream\[fileId]\route.ts
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 600;
@@ -14,27 +13,23 @@ import fsp from "fs/promises";
 import path from "path";
 import os from "os";
 import { Readable } from "stream";
-import crypto from "crypto";
+import { acquireStreamSlot, StreamSlotRelease } from "@/lib/streamConcurrency";
+import { isStreamTokenEnforced, verifyStreamToken } from "@/lib/streamToken";
+
 if (typeof process !== "undefined" && process.setMaxListeners) process.setMaxListeners(100);
+
 interface CachedMediaEntry { media: any; totalFileSize: number; mimeType: string; expiresAt: number; videoDocId?: string; }
+
 const g = globalThis as any;
 if (!g.__tgVideoMediaCache) g.__tgVideoMediaCache = new Map<string, CachedMediaEntry>();
 if (!g.__tgVideoViewDedup) g.__tgVideoViewDedup = new Map<string, number>();
+
 const STREAM_CACHE_DIR = path.join(os.tmpdir(), "uzov_video_stream_cache");
 const PART_SIZE = 512 * 1024;
 const PREFETCH_PARTS = 2;
-const STREAM_TOKEN_SECRET = process.env.NEXTAUTH_SECRET || process.env.JWT_SECRET || "uzov_stream_secret_fallback";
-function verifyStreamToken(token: string | null, fileId: string): boolean {
-  if (!token) return false;
-  const parts = token.split(".");
-  if (parts.length !== 2) return false;
-  const [expStr, sig] = parts;
-  const expMs = Number(expStr);
-  if (!Number.isFinite(expMs) || Date.now() > expMs) return false;
-  const expected = crypto.createHmac("sha256", STREAM_TOKEN_SECRET).update(`video:${fileId}:${expStr}`).digest("hex");
-  try { return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); } catch { return false; }
-}
+
 function getCacheFilePath(fileId: string): string { return path.join(STREAM_CACHE_DIR, `${fileId.replace(/[^a-zA-Z0-9_-]/g, "_")}.bin`); }
+
 function shouldCountVideoView(request: NextRequest, rangeHeader: string | null, keyId: string): boolean {
   if (rangeHeader) {
     const normalized = rangeHeader.replace(/\s+/g, "").toLowerCase();
@@ -49,6 +44,7 @@ function shouldCountVideoView(request: NextRequest, rangeHeader: string | null, 
   if (dedupMap.size > 5000) { for (const [k, ts] of dedupMap.entries()) { if (now - ts > 60000) dedupMap.delete(k); } }
   return true;
 }
+
 async function incrementVideoViewsIfNeeded(request: NextRequest, rangeHeader: string | null, fileId: string, docId?: string) {
   const targetKey = docId || fileId;
   if (!shouldCountVideoView(request, rangeHeader, targetKey)) return;
@@ -57,10 +53,12 @@ async function incrementVideoViewsIfNeeded(request: NextRequest, rangeHeader: st
   if (Types.ObjectId.isValid(fileId)) await (Video as any).updateOne({ _id: fileId }, { $inc: { views: 1 } }).catch(() => {});
   else await (Video as any).updateOne({ $or: [{ telegramFileId: fileId }, { telegramUrl: fileId }, { videoUrl: fileId }] }, { $inc: { views: 1 } }).catch(() => {});
 }
+
 async function resetSharedTelegramClient(staleClient?: TelegramClient | null): Promise<void> {
   if (g.__tgSharedVideoClient === staleClient || !staleClient) g.__tgSharedVideoClient = null;
   if (staleClient) await staleClient.disconnect().catch(() => {});
 }
+
 async function getSharedTelegramClient(forceReconnect = false, staleClient?: TelegramClient | null): Promise<TelegramClient> {
   if (forceReconnect) await resetSharedTelegramClient(staleClient || g.__tgSharedVideoClient);
   if (!forceReconnect && g.__tgSharedVideoClient && g.__tgSharedVideoClient.connected) return g.__tgSharedVideoClient;
@@ -79,6 +77,7 @@ async function getSharedTelegramClient(forceReconnect = false, staleClient?: Tel
   })();
   return g.__tgSharedVideoClientPromise;
 }
+
 function extractMessageId(video: any, fileId: string): number {
   for (const candidate of [fileId, video?.telegramUrl, video?.videoUrl, video?.telegramFileId]) {
     if (!candidate) continue;
@@ -89,12 +88,14 @@ function extractMessageId(video: any, fileId: string): number {
   }
   return 0;
 }
+
 async function findVideoDoc(fileId: string) {
   await dbConnect();
   return Types.ObjectId.isValid(fileId)
     ? await (Video as any).findById(fileId).lean()
     : await (Video as any).findOne({ $or: [{ telegramFileId: fileId }, { telegramUrl: fileId }, { videoUrl: fileId }] }).lean();
 }
+
 async function resolveVideoMedia(client: TelegramClient, fileId: string, videoDoc?: any): Promise<CachedMediaEntry | null> {
   const mediaCache: Map<string, CachedMediaEntry> = g.__tgVideoMediaCache;
   const now = Date.now();
@@ -114,6 +115,7 @@ async function resolveVideoMedia(client: TelegramClient, fileId: string, videoDo
   mediaCache.set(fileId, entry);
   return entry;
 }
+
 function parseRange(rangeHeader: string | null, totalSize: number): { start: number; end: number } | null {
   let start = 0, end = totalSize - 1;
   if (rangeHeader) {
@@ -123,44 +125,83 @@ function parseRange(rangeHeader: string | null, totalSize: number): { start: num
   }
   return start >= totalSize || start > end ? null : { start, end };
 }
+
+function wrapNodeReadStreamWithSlot(nodeStream: fs.ReadStream, slot: StreamSlotRelease): ReadableStream<Uint8Array> {
+  const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+  const reader = webStream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          slot.release();
+          controller.close();
+          return;
+        }
+        if (value) controller.enqueue(value);
+      } catch (err) {
+        slot.release();
+        controller.error(err);
+      }
+    },
+    async cancel(reason) {
+      slot.release();
+      try { await reader.cancel(reason); } catch {}
+      try { nodeStream.destroy(); } catch {}
+    },
+  });
+}
+
 export async function GET(request: NextRequest, { params }: { params: Promise<{ fileId: string }> | { fileId: string } }) {
+  let slotToRelease: StreamSlotRelease | null = null;
   try {
     const fileId = (await params)?.fileId;
     if (!fileId || fileId === "undefined" || fileId === "null") return NextResponse.json({ error: "Невалидный fileId" }, { status: 400 });
     const token = request.nextUrl.searchParams.get("t");
-    if (process.env.ENFORCE_STREAM_TOKEN === "true" && !verifyStreamToken(token, fileId)) {
+    if (isStreamTokenEnforced() && !verifyStreamToken(token, "video", fileId)) {
       return NextResponse.json({ error: "Доступ к потоку запрещён" }, { status: 403 });
     }
-    const videoDoc = await findVideoDoc(fileId);
-    if (!videoDoc) return NextResponse.json({ error: "Медиафайл не найден" }, { status: 404 });
-    const cacheFilePath = getCacheFilePath(fileId);
     const rangeHeader = request.headers.get("range");
+    const gate = acquireStreamSlot(request.headers, "video", fileId, rangeHeader);
+    if (gate.allowed === false) {
+      return NextResponse.json({ error: "Слишком много параллельных потоков" }, { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } });
+    }
+    slotToRelease = gate.slot;
+
+    const videoDoc = await findVideoDoc(fileId);
+    if (!videoDoc) { slotToRelease.release(); return NextResponse.json({ error: "Медиафайл не найден" }, { status: 404 }); }
+    const cacheFilePath = getCacheFilePath(fileId);
     const fallbackMime = String(videoDoc.mimeType || "video/mp4");
+
     try {
       const cachedStat = await fsp.stat(cacheFilePath);
       if (cachedStat.size > 0) {
         const parsed = parseRange(rangeHeader, cachedStat.size);
-        if (!parsed) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${cachedStat.size}` } });
+        if (!parsed) { slotToRelease.release(); return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${cachedStat.size}` } }); }
         void incrementVideoViewsIfNeeded(request, rangeHeader, fileId, String(videoDoc._id));
         const { start, end } = parsed;
         const nodeStream = fs.createReadStream(cacheFilePath, { start, end });
         const headers: Record<string, string> = { "Content-Type": fallbackMime, "Content-Disposition": "inline", "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1), "X-Total-Size": String(cachedStat.size), "X-Cache": "HIT", "Cache-Control": "no-store" };
         if (rangeHeader) headers["Content-Range"] = `bytes ${start}-${end}/${cachedStat.size}`;
-        return new NextResponse(Readable.toWeb(nodeStream) as ReadableStream, { status: rangeHeader ? 206 : 200, headers });
+        const activeSlot = slotToRelease;
+        slotToRelease = null;
+        return new NextResponse(wrapNodeReadStreamWithSlot(nodeStream, activeSlot), { status: rangeHeader ? 206 : 200, headers });
       }
     } catch {}
+
     let client = await getSharedTelegramClient();
     let mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
     if (!mediaEntry) {
       client = await getSharedTelegramClient(true, client);
       mediaEntry = await resolveVideoMedia(client, fileId, videoDoc);
     }
-    if (!mediaEntry) return NextResponse.json({ error: "Медиафайл не найден в Telegram" }, { status: 404 });
+    if (!mediaEntry) { slotToRelease.release(); return NextResponse.json({ error: "Медиафайл не найден в Telegram" }, { status: 404 }); }
     const { media, totalFileSize, mimeType, videoDocId } = mediaEntry;
     const parsed = parseRange(rangeHeader, totalFileSize);
-    if (!parsed) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${totalFileSize}` } });
+    if (!parsed) { slotToRelease.release(); return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${totalFileSize}` } }); }
     const { start, end } = parsed;
     if (rangeHeader && start === 0 && end === 0) {
+      slotToRelease.release();
       return new NextResponse(new Uint8Array([0]), { status: 206, headers: { "Content-Type": mimeType, "Content-Disposition": "inline", "Accept-Ranges": "bytes", "Content-Length": "1", "Content-Range": `bytes 0-0/${totalFileSize}`, "X-Total-Size": String(totalFileSize), "Cache-Control": "no-store" } });
     }
     void incrementVideoViewsIfNeeded(request, rangeHeader, fileId, videoDocId);
@@ -184,6 +225,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     let nextFetchOffset = alignedOffset;
     const maxOffset = end + 1;
     let isStreamClosed = false;
+    const activeSlot = slotToRelease;
+    slotToRelease = null;
+
     const fetchPartWithRetry = async (offsetBytes: number): Promise<Buffer> => {
       let forceNextReconnect = false;
       let lastClient: TelegramClient | null = null;
@@ -217,6 +261,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       }
       throw new Error("Не удалось получить чанк видео из Telegram");
     };
+
     const prefetched = new Map<number, Promise<Buffer>>();
     const schedulePrefetch = (fromOffset: number) => {
       for (let i = 0; i < PREFETCH_PARTS; i++) {
@@ -225,12 +270,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         prefetched.set(off, fetchPartWithRetry(off));
       }
     };
+
     const finalizeBgCache = async (completedFullFile: boolean) => {
+      activeSlot.release();
       if (bgWriteStream && !bgWriteStream.destroyed) bgWriteStream.end();
       if (isFullSequentialFromZero && !bgWriteFailed && completedFullFile) {
         try { const st = await fsp.stat(partFilePath); if (st.size >= totalFileSize) await fsp.rename(partFilePath, cacheFilePath); } catch {}
       } else if (isFullSequentialFromZero) await fsp.unlink(partFilePath).catch(() => {});
     };
+
     const readableStream = new ReadableStream({
       async pull(controller) {
         if (isStreamClosed) return;
@@ -279,10 +327,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
       cancel() { isStreamClosed = true; void finalizeBgCache(false); },
     });
+
     const headers: Record<string, string> = { "Content-Type": mimeType, "Content-Disposition": "inline", "Accept-Ranges": "bytes", "Content-Length": String(chunkSizeToFetch), "X-Total-Size": String(totalFileSize), "X-Cache": "MISS-BG", "Cache-Control": "no-store" };
     if (rangeHeader) headers["Content-Range"] = `bytes ${start}-${end}/${totalFileSize}`;
     return new NextResponse(readableStream, { status: rangeHeader ? 206 : 200, headers });
   } catch (error: any) {
+    slotToRelease?.release();
     console.error("🔥 [STREAM ERROR]:", error);
     return NextResponse.json({ error: "Ошибка проксирования" }, { status: 500 });
   }

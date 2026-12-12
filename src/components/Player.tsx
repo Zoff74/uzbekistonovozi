@@ -22,6 +22,13 @@ function smoothStepPercent(current: number, target: number, dtSec: number): numb
   if (clampedTarget - next <= 0.0001) return clampedTarget;
   return Number(next.toFixed(4));
 }
+async function fetchStreamToken(kind: "track" | "video", fileId: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(`/api/stream-token?kind=${encodeURIComponent(kind)}&fileId=${encodeURIComponent(fileId)}`, { cache: "no-store", signal });
+  if (!res.ok) throw new Error(`STREAM_TOKEN_${res.status}`);
+  const data = await res.json();
+  if (!data?.token || typeof data.token !== "string") throw new Error("EMPTY_TOKEN");
+  return data.token;
+}
 export default function Player() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
@@ -45,6 +52,7 @@ export default function Player() {
   const [displayDownloadPercent, setDisplayDownloadPercent] = useState<number>(0);
   const [chatReady, setChatReady] = useState<boolean>(false);
   const [resolvedVideoSrc, setResolvedVideoSrc] = useState<string>("");
+  const [resolvedAudioSrc, setResolvedAudioSrc] = useState<string>("");
   const isAuthenticated = status === "authenticated" && Boolean(session?.user);
   const trackId = String(currentTrack?._id || currentTrack?.id || "").trim();
   const hasVideo = Boolean(currentTrack?.videoUrl || (currentTrack as any)?.telegramUrl || (currentTrack as any)?.videoFileId);
@@ -79,44 +87,58 @@ export default function Player() {
     return () => cancelAnimationFrame(rafId);
   }, [isReadingFromDevice]);
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
-    lastTimeUiUpdateRef.current = 0;
-    targetDownloadRef.current = 0;
-    setIsMinimizedVideo(false); setStreamError(false); setCurrentTime(0); setDuration(0); setDeviceDownloadPercent(0); setDisplayDownloadPercent(0);
-    setIsBuffering(Boolean(trackId && hasVideo)); setIsAudioLoading(Boolean(trackId && !hasVideo && isPlaying)); setIsReadingFromDevice(false); setChatReady(!hasVideo || !trackId);
+    lastTimeUiUpdateRef.current = 0; targetDownloadRef.current = 0;
+    setIsMinimizedVideo(false); setStreamError(false); setCurrentTime(0); setDuration(0); setDeviceDownloadPercent(0); setDisplayDownloadPercent(0); setIsReadingFromDevice(false);
     if (activeVideoSrcRef.current) { revokeLocalVideoUrl(activeVideoSrcRef.current); activeVideoSrcRef.current = ""; }
-    if (!hasVideo || !trackId) { setResolvedVideoSrc(""); return () => { active = false; }; }
-    const directStreamUrl = `/api/videos/stream/${trackId}`;
-    activeVideoSrcRef.current = directStreamUrl;
-    setResolvedVideoSrc(directStreamUrl);
-    setIsBuffering(false);
-    return () => { active = false; };
-  }, [trackId, hasVideo, retryTrigger]);
-  useEffect(() => { syncAudioState(); }, [syncAudioState, resolvedVideoSrc, streamError, retryTrigger]);
+    if (!trackId) { setResolvedVideoSrc(""); setResolvedAudioSrc(""); setIsBuffering(false); setIsAudioLoading(false); setChatReady(true); return () => { active = false; controller.abort(); }; }
+    if (hasVideo) {
+      setResolvedAudioSrc(""); setChatReady(false); setIsBuffering(true); setIsAudioLoading(false);
+      fetchStreamToken("video", trackId, controller.signal).then((token) => {
+        if (!active) return;
+        const url = `/api/videos/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`;
+        activeVideoSrcRef.current = url; setResolvedVideoSrc(url); setIsBuffering(false);
+      }).catch((err) => {
+        if (!active || controller.signal.aborted) return;
+        console.error("Ошибка токена видео:", err); setResolvedVideoSrc(""); setStreamError(true); setIsBuffering(false);
+      });
+    } else {
+      setResolvedVideoSrc(""); setChatReady(true); setIsBuffering(false); setIsAudioLoading(Boolean(isPlaying));
+      fetchStreamToken("track", trackId, controller.signal).then((token) => {
+        if (!active) return;
+        setResolvedAudioSrc(`/api/tracks/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`);
+      }).catch((err) => {
+        if (!active || controller.signal.aborted) return;
+        console.error("Ошибка токена трека:", err); setResolvedAudioSrc(currentTrack?.audioUrl || ""); setIsAudioLoading(false);
+      });
+    }
+    return () => { active = false; controller.abort(); };
+  }, [trackId, hasVideo, retryTrigger, currentTrack?.audioUrl]);
+  useEffect(() => { syncAudioState(); }, [syncAudioState, resolvedVideoSrc, resolvedAudioSrc, streamError, retryTrigger]);
   useEffect(() => {
     const media = mediaRef.current;
     if (!media || !currentTrack) return;
     syncAudioState();
     if (!hasVideo) {
-      if (isPlaying) {
-        if (media.readyState < 3) setIsAudioLoading(true);
-        media.play().catch((err) => { if (err.name !== "AbortError") setIsAudioLoading(false); });
-      } else { setIsAudioLoading(false); media.pause(); }
+      if (!resolvedAudioSrc) { media.pause(); return; }
+      if (isPlaying) { if (media.readyState < 3) setIsAudioLoading(true); media.play().catch((err) => { if (err.name !== "AbortError") setIsAudioLoading(false); }); }
+      else { setIsAudioLoading(false); media.pause(); }
       return;
     }
     if (!resolvedVideoSrc || !chatReady || streamError) { media.pause(); return; }
     if (isPlaying && !streamError) {
       if (media.paused) {
-        const startPlay = () => { syncAudioState(); media.play().catch(() => { }); };
+        const startPlay = () => { syncAudioState(); media.play().catch(() => {}); };
         const onCanPlay = () => { if (media.readyState >= 3 && media.paused) startPlay(); };
         if (media.readyState >= 3) startPlay(); else media.addEventListener("canplay", onCanPlay, { once: true });
         return () => { media.removeEventListener("canplay", onCanPlay); };
       }
     } else if (!media.paused) { media.pause(); }
-  }, [isPlaying, trackId, hasVideo, streamError, retryTrigger, resolvedVideoSrc, chatReady, syncAudioState]);
+  }, [isPlaying, trackId, hasVideo, streamError, retryTrigger, resolvedVideoSrc, resolvedAudioSrc, chatReady, syncAudioState]);
   const handleWaiting = useCallback(() => { if (!hasVideo) { if (isPlaying) setIsAudioLoading(true); return; } if (!resolvedVideoSrc) setIsBuffering(true); }, [hasVideo, isPlaying, resolvedVideoSrc]);
   const handlePlaying = useCallback(() => { syncAudioState(); setIsBuffering(false); setIsAudioLoading(false); emitPlaybackStartedOnce(); }, [syncAudioState, emitPlaybackStartedOnce]);
-  const handleCanPlay = useCallback(() => { syncAudioState(); if (!hasVideo && isPlaying && mediaRef.current && mediaRef.current.paused) mediaRef.current.play().catch(() => { }); }, [syncAudioState, hasVideo, isPlaying]);
+  const handleCanPlay = useCallback(() => { syncAudioState(); if (!hasVideo && isPlaying && mediaRef.current && mediaRef.current.paused) mediaRef.current.play().catch(() => {}); }, [syncAudioState, hasVideo, isPlaying]);
   const handleVideoError = useCallback(() => {
     setIsBuffering(false); setIsReadingFromDevice(false);
     if (activeVideoSrcRef.current) { revokeLocalVideoUrl(activeVideoSrcRef.current); activeVideoSrcRef.current = ""; }
@@ -131,7 +153,7 @@ export default function Player() {
     setCurrentTime(el.currentTime);
   }, []);
   if (!currentTrack || (!isAuthenticated && pathname === "/")) return null;
-  const mediaSrc = hasVideo ? (streamError ? "" : resolvedVideoSrc) : (trackId ? `/api/tracks/stream/${trackId}` : currentTrack.audioUrl);
+  const mediaSrc = hasVideo ? (streamError ? "" : resolvedVideoSrc) : resolvedAudioSrc;
   const formatTime = (time: number) => {
     if (isNaN(time) || time === 0) return "0:00";
     const minutes = Math.floor(time / 60);
@@ -268,7 +290,7 @@ export default function Player() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <button onClick={prevTrack} aria-label={tr("Олдинги", "Oldingi", "Предыдущий", "Previous")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none"><SkipBack size={20} /></button>
-                    <button onClick={togglePlay} aria-label={isPlaying ? tr("Пауза", "Pauza", "Пауза", "Pause") : tr("Ижро этиш", "Ijro etish", "Воспроизвести", "Play")} className="p-2.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-neutral-950 cursor-pointer transition border-none"><Pause size={18} fill="currentColor" /></button>
+                    <button onClick={togglePlay} aria-label={isPlaying ? tr("Пауза", "Pauza", "Пауза", "Pause") : tr("Ижро этиш", "Ijro etish", "Воспроизвести", "Play")} className="p-2.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-neutral-950 cursor-pointer transition border-none">{isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}</button>
                     <button onClick={nextTrack} aria-label={tr("Кейинги", "Keyingi", "Следующий", "Next")} className="text-neutral-400 hover:text-white transition cursor-pointer bg-transparent border-none"><SkipForward size={20} /></button>
                   </div>
                   <div className="flex items-center gap-3">

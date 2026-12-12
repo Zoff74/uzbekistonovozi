@@ -85,6 +85,8 @@
 │   │   │   ├── qoshiq-ijrochilari
 │   │   │   │   └── [id]
 │   │   │   │       └── route.ts
+│   │   │   ├── stream-token
+│   │   │   │   └── route.ts
 │   │   │   ├── tracks
 │   │   │   │   ├── [id]
 │   │   │   │   │   └── route.ts
@@ -192,6 +194,7 @@
 │   │   ├── mongoose.ts
 │   │   ├── placementTariffs.ts
 │   │   ├── slugify.ts
+│   │   ├── streamConcurrency.ts
 │   │   └── utils.ts
 │   ├── models
 │   │   ├── Category.ts
