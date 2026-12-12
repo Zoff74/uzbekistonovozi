@@ -64,7 +64,7 @@ export default function CatalogMusicPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
           <Link href="/" className="flex items-center space-x-3">
             <span className="text-base font-black tracking-widest bg-gradient-to-r from-white via-slate-200 to-emerald-400 bg-clip-text text-transparent">
-              {tr("«ЎЗБЕКИСТОН ОВОЗИ»", "«O'ZBEKISTON OVOZI»", "«ГОЛОС УЗБЕКИСТАНА»", "«UZBEKISTAN VOICE»")} — {tr("Таёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready Music")}
+              {tr("«ЎЗБЕКИСТОН ОВОЗИ»", "«O'ZBEKISTON OVOZI»", "«ГОЛОС УЗБЕКИСТАНА»", "«UZBEKISTAN VOICE»")} — {tr("Тайёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready Music")}
             </span>
           </Link>
           <Link href="/" className="text-sm text-slate-400 hover:text-white transition">
@@ -79,7 +79,7 @@ export default function CatalogMusicPage() {
           <div className="flex items-center gap-3">
             <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
             <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-              <Music className="w-6 h-6 text-emerald-400" /> {tr("Таёр мусиқалар каталоги", "Tayyor musiqalar katalogi", "Каталог готовой музыки", "Ready Music Catalog")}
+              <Music className="w-6 h-6 text-emerald-400" /> {tr("Тайёр мусиқалар каталоги", "Tayyor musiqalar katalogi", "Каталог готовой музыки", "Ready Music Catalog")}
             </h1>
           </div>
         </div>

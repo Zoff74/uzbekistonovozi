@@ -28,9 +28,11 @@
 │   └── migrate.js
 ├── src
 │   ├── actions
+│   │   ├── approveReceiptPurchaseAction.ts
 │   │   ├── auth.action.ts
 │   │   ├── image.action.ts
 │   │   ├── imagekit.action.ts
+│   │   ├── purchaseActions.ts
 │   │   ├── telegram.action.ts
 │   │   ├── trackActions.ts
 │   │   └── videoActions.ts
@@ -47,10 +49,18 @@
 │   │   │   │   └── [...nextauth]
 │   │   │   │       ├── auth.config.ts
 │   │   │   │       └── route.ts
+│   │   │   ├── bot
+│   │   │   │   ├── approve-receipt
+│   │   │   │   │   └── route.ts
+│   │   │   │   └── reject-receipt
+│   │   │   │       └── route.ts
 │   │   │   ├── categories
 │   │   │   │   ├── [id]
 │   │   │   │   │   └── route.ts
 │   │   │   │   └── route.ts
+│   │   │   ├── cron
+│   │   │   │   └── cleanup
+│   │   │   │       └── route.ts
 │   │   │   ├── discussions
 │   │   │   │   └── route.ts
 │   │   │   ├── download
@@ -84,19 +94,24 @@
 │   │   │   │   ├── progress
 │   │   │   │   │   └── [uploadId]
 │   │   │   │   │       └── route.ts
+│   │   │   │   ├── track
+│   │   │   │   │   └── route.ts
 │   │   │   │   └── route.ts
 │   │   │   ├── user
 │   │   │   │   └── profile
 │   │   │   │       └── route.ts
-│   │   │   └── videos
-│   │   │       ├── [id]
-│   │   │       │   └── route.ts
-│   │   │       ├── extract
-│   │   │       │   └── route.ts
-│   │   │       ├── stream
-│   │   │       │   └── [fileId]
-│   │   │       │       └── route.ts
-│   │   │       └── route.ts
+│   │   │   ├── videos
+│   │   │   │   ├── [id]
+│   │   │   │   │   └── route.ts
+│   │   │   │   ├── extract
+│   │   │   │   │   └── route.ts
+│   │   │   │   ├── stream
+│   │   │   │   │   └── [fileId]
+│   │   │   │   │       └── route.ts
+│   │   │   │   └── route.ts
+│   │   │   └── webhooks
+│   │   │       └── media-purchase
+│   │   │           └── route.ts
 │   │   ├── catalog
 │   │   │   └── [id]
 │   │   │       └── page.tsx
@@ -156,10 +171,12 @@
 │   │   ├── InstrumentAutocomplete.tsx
 │   │   ├── LanguageSwitcher.tsx
 │   │   ├── Player.tsx
+│   │   ├── PurchasedMediaSection.tsx
 │   │   ├── SessionProvider.tsx
 │   │   ├── TrackCard.tsx
 │   │   ├── TrackUploadForm.tsx
 │   │   ├── VideoCard.tsx
+│   │   ├── VideoUploadForm.tsx
 │   │   ├── VipClipsSection.tsx
 │   │   ├── VipTracksSection.tsx
 │   │   └── WelcomeHero.tsx
@@ -171,6 +188,7 @@
 │   │   ├── gridfs.ts
 │   │   ├── imagekit.ts
 │   │   ├── mongoose.ts
+│   │   ├── placementTariffs.ts
 │   │   ├── slugify.ts
 │   │   └── utils.ts
 │   ├── models

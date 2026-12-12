@@ -6,6 +6,9 @@ export interface ITrack extends Document {
     singer: string;
     genre: string;
     duration?: string;
+    contentType?: 'song' | 'music';
+    downloadPrice?: number;
+    paymentId?: string;
     cover: string;
     coverFileId?: string;
     audioUrl: string;
@@ -31,6 +34,9 @@ const TrackSchema = new Schema<ITrack>({
     singer: { type: String, required: true, trim: true },
     genre: { type: String, required: true, trim: true, default: "Pop" },
     duration: { type: String, required: false, default: "0:00" },
+    contentType: { type: String, enum: ['song', 'music'], required: false, default: "song" },
+    downloadPrice: { type: Number, required: false, default: 5000, min: 0 },
+    paymentId: { type: String, required: false },
 
     cover: { type: String, required: true, default: "/default-cover.webp" },
     coverFileId: { type: String, required: false },

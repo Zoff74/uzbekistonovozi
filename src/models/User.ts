@@ -18,12 +18,7 @@ export interface IUser extends Document {
     purchasedVideos: Types.ObjectId[];
     bio?: string | null;
     location?: string | null;
-    address?: {
-        region?: string | null;
-        city?: string | null;
-        district?: string | null;
-        street?: string | null;
-    };
+    address?: { region?: string | null; city?: string | null; district?: string | null; street?: string | null; };
     website?: string | null;
     websiteUrl?: string | null;
     phoneNumber?: string | null;
@@ -109,12 +104,7 @@ const userSchema = new Schema<IUser>({
     freeVideosCount: { type: Number, required: true, default: 0 },
     hasUsedFreeTrack: { type: Boolean, required: true, default: false },
     hasUsedFreeVideo: { type: Boolean, required: true, default: false },
-    role: {
-        type: String,
-        required: true,
-        enum: ['user', 'admin', 'savdogar'],
-        default: 'user'
-    },
+    role: { type: String, required: true, enum: ['user', 'admin', 'savdogar'], default: 'user' },
     dailyViewCount: { type: Number, required: true, default: 0 },
     lastViewDate: { type: Date, required: false, default: null },
     isPro: { type: Boolean, required: true, default: false },
@@ -134,19 +124,11 @@ userSchema.index({ instruments: 1 });
 userSchema.index({ instrumentIds: 1 });
 userSchema.virtual('id').get(function (this: HydratedDocument<IUser>) { return this._id.toString(); });
 const cleanUsernameTransform = (doc: any, ret: any) => {
-    if (ret.username) {
-        ret.username = ret.username.replace(/-[a-zA-Z0-9]{4,6}$/, '');
-    }
+    if (ret.username) ret.username = ret.username.replace(/-[a-zA-Z0-9]{4,6}$/, '');
     return ret;
 };
-userSchema.set('toJSON', {
-    virtuals: true,
-    transform: cleanUsernameTransform
-});
-userSchema.set('toObject', {
-    virtuals: true,
-    transform: cleanUsernameTransform
-});
+userSchema.set('toJSON', { virtuals: true, transform: cleanUsernameTransform });
+userSchema.set('toObject', { virtuals: true, transform: cleanUsernameTransform });
 const User = (mongoose.models && mongoose.models.User)
     ? (mongoose.models.User as Model<IUser>)
     : mongoose.model<IUser>("User", userSchema);

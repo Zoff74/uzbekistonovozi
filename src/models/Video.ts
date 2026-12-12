@@ -6,6 +6,7 @@ export interface IVideo extends Document {
   singer: string;
   genre?: string;
   duration?: string;
+  downloadPrice?: number;
   telegramUrl: string;
   telegramFileId?: string;
   videoUrl?: string;
@@ -31,6 +32,7 @@ const VideoSchema = new Schema<IVideo>(
     singer: { type: String, required: true, trim: true },
     genre: { type: String, required: false, default: "Clip", trim: true },
     duration: { type: String, required: false, default: "0:00" },
+    downloadPrice: { type: Number, required: false, default: 10000, min: 0 },
     telegramUrl: { type: String, required: true, trim: true },
     telegramFileId: { type: String, required: false, default: "" },
     videoUrl: { type: String, required: false, default: "" },

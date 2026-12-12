@@ -22,7 +22,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
 import path from "path";
 import os from "os";
 import fs from "fs/promises";
-import { createReadStream, createWriteStream } from "fs";
+import { createWriteStream } from "fs";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { execFile, spawn, ChildProcess } from "child_process";
@@ -61,7 +61,7 @@ export interface UploadProgressState {
   stage: "uploading" | "converting" | "preparing_telegram" | "sending_telegram" | "done" | "error";
   percent: number;
   detail?: string;
-  result?: { success: boolean; fileId: string; messageId: number; telegramMessageId: number; url: string; name: string };
+  result?: { success: boolean; fileId: string; messageId: number; telegramMessageId: number; telegramChatId?: string; url: string; name: string };
   updatedAt: number;
 }
 export interface ActiveUploadJobControl {
@@ -575,7 +575,7 @@ async function runVideoBackgroundJob(uploadId: string, inputPath: string, tempDi
     setUploadProgressState(uploadId, {
       stage: "done",
       percent: 100,
-      result: { success: true, fileId: postUrl, messageId, telegramMessageId: messageId, url: postUrl, name: finalDisplayName },
+      result: { success: true, fileId: postUrl, messageId, telegramMessageId: messageId, telegramChatId: videoChatId, url: postUrl, name: finalDisplayName },
     });
   } catch (error: any) {
     if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
@@ -623,7 +623,6 @@ export async function POST(request: NextRequest) {
     if (headerName) { try { originalName = decodeURIComponent(headerName); } catch { originalName = headerName; } }
     if (!uploadType) {
       if (file.type.startsWith("image/") || originalName.match(/\.(jpg|jpeg|png|webp|avif)$/i)) uploadType = "avatar";
-      else if (file.type.startsWith("audio/") || originalName.match(/\.(mp3|wav|wma|flac|aac|m4a)$/i)) uploadType = "audio";
       else uploadType = "video";
     }
     if (uploadType === "image" || uploadType === "cover" || uploadType === "avatar" || uploadType === "img") {
@@ -636,6 +635,11 @@ export async function POST(request: NextRequest) {
       if (oldFileId && !oldFileId.startsWith("BAACAg")) { try { await imagekit.files.delete(oldFileId); } catch (err) { console.error("Ошибка при удалении старого файла:", err); } }
       setUploadProgressState(uploadId, { stage: "done", percent: 100 });
       return NextResponse.json({ success: true, fileId: uploadResponse.fileId, url: uploadResponse.url, name: uploadResponse.name });
+    }
+    if (uploadType === "audio") {
+      getActiveUploadJobsMap().delete(uploadId);
+      setUploadProgressState(uploadId, { stage: "error", percent: 0, detail: "Для загрузки треков используйте /api/upload/track" });
+      return NextResponse.json({ error: "Для загрузки треков используйте /api/upload/track" }, { status: 400 });
     }
     if (uploadType === "video") {
       const ext = path.extname(originalName).toLowerCase();
@@ -664,31 +668,7 @@ export async function POST(request: NextRequest) {
       await fs.unlink(inputPath).catch(() => {});
       return NextResponse.json({ error: `Файл слишком большой (${(actualStat.size / 1024 / 1024).toFixed(1)} МБ). Максимум для Telegram: ${MAX_VIDEO_SIZE_MB} МБ (2 ГБ)` }, { status: 413 });
     }
-    const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-    const privateChatId = process.env.TELEGRAM_STORAGE_CHAT_ID;
     const videoChatId = process.env.TELEGRAM_VIDEO_CHAT_ID || process.env.TELEGRAM_VIDEO_CHANNEL_ID || "@uzbekistonovozi_video";
-    if (uploadType === "audio") {
-      getActiveUploadJobsMap().delete(uploadId);
-      if (!BOT_TOKEN || !privateChatId) { await fs.unlink(inputPath).catch(() => {}); return NextResponse.json({ error: "Не настроены параметры для аудио" }, { status: 500 }); }
-      setUploadProgressState(uploadId, { stage: "sending_telegram", percent: 0.25 });
-      const tgFormData = new globalThis.FormData();
-      tgFormData.append("chat_id", privateChatId);
-      const blob = await new Response(Readable.toWeb(createReadStream(inputPath)) as any).blob();
-      tgFormData.append("document", blob, originalName);
-      tgFormData.append("caption", `🎵 ${originalName}`);
-      tgFormData.append("parse_mode", "HTML");
-      if (coverFile) tgFormData.append("thumbnail", new Blob([await coverFile.arrayBuffer()], { type: coverFile.type || "image/jpeg" }), "cover.jpg");
-      const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, { method: "POST", body: tgFormData });
-      await fs.unlink(inputPath).catch(() => {});
-      const responseText = await response.text();
-      const data = responseText ? JSON.parse(responseText) : {};
-      const uploadedFile = response.ok && data?.result ? (data.result.document || data.result.audio) : null;
-      if (uploadedFile && uploadedFile.file_id) {
-        setUploadProgressState(uploadId, { stage: "done", percent: 100 });
-        return NextResponse.json({ success: true, fileId: uploadedFile.file_id, messageId: data.result.message_id, url: `/api/tracks/stream/${uploadedFile.file_id}`, name: originalName });
-      }
-      return NextResponse.json({ error: data.description || "Ошибка загрузки аудио" }, { status: 500 });
-    }
     if (uploadType === "video") {
       const coverBuffer = coverFile ? Buffer.from(await coverFile.arrayBuffer()) : null;
       const isDirectMp4 = path.extname(originalName).toLowerCase() === ".mp4";

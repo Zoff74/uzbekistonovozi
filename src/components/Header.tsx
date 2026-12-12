@@ -187,16 +187,16 @@ export default function Header() {
             </div>
             {/* Тайёр махсулотлар (Десктоп) */}
             <Link href={getHref("/catalogMusic")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayyor", "Готовая", "Listen to")}</span>
+              <span>{tr("Тайёр", "Tayyor", "Готовая", "Listen to")}</span>
               <span>{tr("Мусиқа", "Musiqa", "Музыка", "Music")}</span>
             </Link>
             <Link href={getHref("/catalogSongs")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayyor", "Готовые", "Listen to")}</span>
+              <span>{tr("Тайёр", "Tayyor", "Готовые", "Listen to")}</span>
               <span>{tr("Қўшиқ", "Qo'shiq", "Песни", "Songs")}</span>
             </Link>
             <Link href={getHref("/catalogVideos")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
-              <span>{tr("Таёр", "Tayyor", "Готовые", "Views")}</span>
-              <span>{tr("Клип", "Klip", "Клипы", "Clips")}</span>
+              <span>{tr("Тайёр", "Tayyor", "Готовые", "Views")}</span>
+              <span>{tr("Видео", "Video", "Видео", "Video")}</span>
             </Link>
             {/* Олди-Сотди бозори. МАРКЕТ для продажи музыкальных инструментов. (Десктоп) */}
             <Link href={getHref("/marketplace")} className="text-slate-300 hover:text-[#39FF14] transition relative py-2 flex flex-col items-center text-center leading-normal translate-y-[10px]">
@@ -309,8 +309,8 @@ export default function Header() {
                   onClick={handleLoginClick}
                   aria-disabled={isLoggingIn}
                   className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${isLoggingIn
-                      ? "pointer-events-none opacity-50 cursor-not-allowed"
-                      : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
+                    ? "pointer-events-none opacity-50 cursor-not-allowed"
+                    : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
                     }`}
                 >
                   <div className="absolute inset-0 w-full h-full pointer-events-none overflow-hidden">
@@ -370,19 +370,19 @@ export default function Header() {
             href={getHref("/catalogMusic")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready music")}
+            {tr("Тайёр мусиқа", "Tayyor musiqa", "Готовая музыка", "Ready music")}
           </Link>
           <Link
             href={getHref("/catalogSongs")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр қўшиқ", "Tayyor qo'shiq", "Готовые песни", "Ready songs")}
+            {tr("Тайёр қўшиқ", "Tayyor qo'shiq", "Готовые песни", "Ready songs")}
           </Link>
           <Link
             href={getHref("/catalogVideos")}
             className="text-slate-300 hover:text-[#39FF14] bg-white/5 hover:bg-white/10 border border-white/10 px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0 flex items-center justify-center"
           >
-            {tr("Таёр клип", "Tayyor klip", "Готовые клипы", "Ready clips")}
+            {tr("Тайёр клип", "Tayyor klip", "Готовые клипы", "Ready clips")}
           </Link>
           <Link
             href={getHref("/marketplace")}
@@ -542,8 +542,8 @@ export default function Header() {
               onClick={handleLoginClick}
               aria-disabled={isLoggingIn}
               className={`relative w-[calc(100%-6px)] h-[32px] z-10 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-black via-black to-[#3a3a3a] text-[#39FF14] text-[11px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden ${isLoggingIn
-                  ? "pointer-events-none opacity-50 cursor-not-allowed"
-                  : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
+                ? "pointer-events-none opacity-50 cursor-not-allowed"
+                : "group-hover:scale-95 group-active:scale-90 group-hover:text-slate-300"
                 }`}
             >
               <div className="absolute inset-0 w-full h-full pointer-events-none overflow-hidden">

@@ -1,29 +1,35 @@
 "use server";
-import mongoose from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
 import { Video } from "@/models/Video";
 import Category, { slugifyCategory } from "@/models/Category";
 import User from "@/models/User";
 import { revalidatePath } from "next/cache";
 import ImageKit from "@imagekit/nodejs";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
+
 const imagekit = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY || "dummy_key" });
-interface CreateVideoInput {
-  title: string;
-  singer: string;
-  genre?: string;
-  categoryId?: string;
-  categorySlug?: string;
-  duration?: string;
-  cover: string;
-  coverFileId?: string;
-  authorId: string;
-  telegramUrl: string;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface CreateVideoInput { title: string; singer: string; genre?: string; categoryId?: string; categorySlug?: string; duration?: string; downloadPrice?: number; paymentId?: string; isPaid?: boolean; cover: string; coverFileId?: string; authorId: string; telegramUrl: string; }
+interface UpdateVideoInput { videoId: string; title?: string; singer?: string; genre?: string; categoryId?: string; categorySlug?: string; duration?: string; downloadPrice?: number; paymentId?: string; telegramUrl?: string; cover?: string; coverFileId?: string; }
+
+function resolveVideoDownloadPrice(rawPrice?: number): number {
+  const defaultPrice = Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 10000);
+  const fallback = Number.isFinite(defaultPrice) && defaultPrice >= 0 ? Math.round(defaultPrice) : 10000;
+  return rawPrice !== undefined && Number.isFinite(Number(rawPrice)) && Number(rawPrice) >= 0 ? Math.round(Number(rawPrice)) : fallback;
 }
-async function resolveCategoryObjectId(params: {
-  categoryId?: string;
-  categorySlug?: string;
-  genre?: string;
-}): Promise<mongoose.Types.ObjectId | null> {
+function getUnlimitedIds(): string[] {
+  return String(process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((id) => id.trim()).filter(Boolean);
+}
+function isUnlimitedUser(userDoc: any, userId: string): boolean {
+  if (!userDoc && !userId) return false;
+  if (userDoc?.role === "admin" || userDoc?.isAdmin === true) return true;
+  const idStr = String(userId || userDoc?._id || "");
+  return Boolean(idStr && getUnlimitedIds().includes(idStr));
+}
+async function resolveCategoryObjectId(params: { categoryId?: string; categorySlug?: string; genre?: string }): Promise<mongoose.Types.ObjectId | null> {
   if (params.categoryId && mongoose.Types.ObjectId.isValid(params.categoryId)) {
     const foundById = await Category.findById(params.categoryId).select("_id").lean();
     if (foundById?._id) return foundById._id as mongoose.Types.ObjectId;
@@ -41,26 +47,17 @@ async function resolveCategoryObjectId(params: {
   }
   return null;
 }
+
 export async function createVideoAction(data: CreateVideoInput) {
   try {
     await dbConnect();
-    const { title, singer, genre, categoryId, categorySlug, duration, cover, coverFileId, authorId, telegramUrl } = data;
+    const { title, singer, genre, categoryId, categorySlug, duration, downloadPrice, paymentId, isPaid, cover, coverFileId, authorId, telegramUrl } = data;
     if (!title || !authorId || !telegramUrl) return { success: false, errorCode: "FIELD_REQUIRED" };
     const user = await User.findById(authorId);
     if (!user) return { success: false, errorCode: "USER_NOT_FOUND" };
-    const isAdmin = user.role === "admin";
-    const rawUnlimitedIds = process.env.UNLIMITED_USER_IDS || "";
-    const unlimitedIds = rawUnlimitedIds.split(",").map((id) => id.trim()).filter(Boolean);
-    const hasUnlimited = unlimitedIds.includes(authorId.toString());
-    const expiresAt = new Date();
-    let isPaidActive = false;
-    if (isAdmin || hasUnlimited) {
-      expiresAt.setTime(Date.now() + 365 * 24 * 60 * 60 * 1000);
-      isPaidActive = true;
-    } else {
-      expiresAt.setTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
-      isPaidActive = false;
-    }
+    const unlimited = isUnlimitedUser(user, String(authorId));
+    const paidFlag = Boolean(unlimited || isPaid || paymentId);
+    const expiresAt = paidFlag ? new Date(Date.now() + (unlimited ? 365 : 30) * DAY_MS) : null;
     const resolvedCategoryId = await resolveCategoryObjectId({ categoryId, categorySlug, genre });
     const newVideo = new Video({
       title,
@@ -68,14 +65,17 @@ export async function createVideoAction(data: CreateVideoInput) {
       genre: genre || "Clip",
       categoryId: resolvedCategoryId,
       duration: duration || "3:45",
+      downloadPrice: resolveVideoDownloadPrice(downloadPrice),
+      paymentId: paymentId || undefined,
       telegramUrl,
       videoUrl: telegramUrl,
       cover: cover || "/default-cover.webp",
       coverFileId: coverFileId || "",
       authorId,
-      status: "ACTIVE",
+      status: paidFlag ? "ACTIVE" : "EXPIRED",
       expiresAt,
-      isPaidActive,
+      isPaid: paidFlag,
+      isPaidActive: paidFlag,
       views: 0,
       downloadsCount: 0,
     });
@@ -89,18 +89,7 @@ export async function createVideoAction(data: CreateVideoInput) {
     return { success: false, errorCode: "SERVER_ERROR" };
   }
 }
-interface UpdateVideoInput {
-  videoId: string;
-  title?: string;
-  singer?: string;
-  genre?: string;
-  categoryId?: string;
-  categorySlug?: string;
-  duration?: string;
-  telegramUrl?: string;
-  cover?: string;
-  coverFileId?: string;
-}
+
 export async function updateVideoAction(data: UpdateVideoInput) {
   try {
     await dbConnect();
@@ -109,32 +98,21 @@ export async function updateVideoAction(data: UpdateVideoInput) {
     const video = await VideoModel.findById(data.videoId);
     if (!video) return { success: false, errorCode: "VIDEO_NOT_FOUND" };
     if (data.coverFileId && video.coverFileId && data.coverFileId !== video.coverFileId) {
-      try {
-        await imagekit.files.delete(video.coverFileId);
-      } catch (err) {
-        console.warn("Не удалось удалить старую обложку клипа из ImageKit:", err);
-      }
+      try { await imagekit.files.delete(video.coverFileId); } catch (err) { console.warn("Не удалось удалить старую обложку клипа из ImageKit:", err); }
     }
     const updateFields: any = {};
     if (data.title !== undefined) updateFields.title = data.title;
     if (data.singer !== undefined) updateFields.singer = data.singer;
     if (data.genre !== undefined) updateFields.genre = data.genre;
     if (data.duration !== undefined) updateFields.duration = data.duration;
-    if (data.telegramUrl !== undefined) {
-      updateFields.telegramUrl = data.telegramUrl;
-      updateFields.videoUrl = data.telegramUrl;
-    }
+    if (data.downloadPrice !== undefined) updateFields.downloadPrice = resolveVideoDownloadPrice(data.downloadPrice);
+    if (data.paymentId !== undefined) updateFields.paymentId = data.paymentId;
+    if (data.telegramUrl !== undefined) { updateFields.telegramUrl = data.telegramUrl; updateFields.videoUrl = data.telegramUrl; }
     if (data.cover !== undefined) updateFields.cover = data.cover;
     if (data.coverFileId !== undefined) updateFields.coverFileId = data.coverFileId;
     if (data.categoryId !== undefined || data.categorySlug !== undefined || data.genre !== undefined) {
-      const resolvedCategoryId = await resolveCategoryObjectId({
-        categoryId: data.categoryId,
-        categorySlug: data.categorySlug,
-        genre: data.genre !== undefined ? data.genre : video.genre,
-      });
-      if (resolvedCategoryId) {
-        updateFields.categoryId = resolvedCategoryId;
-      }
+      const resolvedCategoryId = await resolveCategoryObjectId({ categoryId: data.categoryId, categorySlug: data.categorySlug, genre: data.genre !== undefined ? data.genre : video.genre });
+      if (resolvedCategoryId) updateFields.categoryId = resolvedCategoryId;
     }
     const updatedVideo = await VideoModel.findByIdAndUpdate(data.videoId, { $set: updateFields }, { new: true });
     revalidatePath("/videos");
@@ -144,5 +122,26 @@ export async function updateVideoAction(data: UpdateVideoInput) {
   } catch (error: any) {
     console.error("Видео янгилашда хатолик:", error);
     return { success: false, errorCode: "SERVER_ERROR" };
+  }
+}
+
+export async function checkVideoDownloadAccessAction(videoId: string): Promise<{ allowed: boolean; reason?: "UNAUTHORIZED" | "NOT_FOUND" | "PAYMENT_REQUIRED" }> {
+  try {
+    if (!videoId || !Types.ObjectId.isValid(videoId)) return { allowed: false, reason: "NOT_FOUND" };
+    const session = await getServerSession(authOptions);
+    const userId = String((session?.user as any)?.id || "");
+    if (!userId) return { allowed: false, reason: "UNAUTHORIZED" };
+    await dbConnect();
+    const [user, video] = await Promise.all([(User as any).findById(userId).lean(), (Video as any).findById(videoId).lean()]);
+    if (!user || !video) return { allowed: false, reason: "NOT_FOUND" };
+    const authorId = String(video.authorId?._id || video.authorId || video.userId || "");
+    const authorUser = authorId ? (authorId === userId ? user : await (User as any).findById(authorId).lean().catch(() => null)) : null;
+    if (isUnlimitedUser(user, userId) || isUnlimitedUser(authorUser, authorId) || (authorId && authorId === userId)) return { allowed: true };
+    const purchasedList: any[] = user.purchasedVideos || [];
+    const hasPurchased = purchasedList.some((pid: any) => pid?.toString() === videoId.toString());
+    if (!hasPurchased) return { allowed: false, reason: "PAYMENT_REQUIRED" };
+    return { allowed: true };
+  } catch {
+    return { allowed: false, reason: "PAYMENT_REQUIRED" };
   }
 }
