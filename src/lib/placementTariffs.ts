@@ -4,10 +4,8 @@ import { Track } from "@/models/Track";
 import { Video } from "@/models/Video";
 import User from "@/models/User";
 import { revalidatePath } from "next/cache";
-
 export type MediaKind = "track" | "video";
 export type PlacementTariffKind = "initial" | "daily" | "monthly";
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WARNING_WINDOW_MS = 3 * DAY_MS;
 const REMINDERS_PER_DAY = 4;
@@ -15,10 +13,8 @@ const REMINDER_START_HOUR = 8;
 const REMINDER_END_HOUR = 20;
 const REMINDER_STEP_HOURS = (REMINDER_END_HOUR - REMINDER_START_HOUR) / (REMINDERS_PER_DAY - 1);
 const TASHKENT_TZ = "Asia/Tashkent";
-
 export interface MediaTariffConfig { mediaType: MediaKind; initialPrice: number; dailyPrice: number; monthlyPrice: number; downloadPrice: number; dailyDays: number; monthlyDays: number; warningDaysBeforeLock: number; remindersPerDay: number; reminderHours: number[]; }
 export interface DownloadRevenueSplit { placementActive: boolean; recipient: "author" | "platform"; authorSharePercent: 100 | 0; platformSharePercent: 0 | 100; authorEarnedAmount: number; platformEarnedAmount: number; }
-
 function parsePositiveInt(raw: unknown, fallback: number): number {
   const num = Number(raw);
   return Number.isFinite(num) && num >= 0 ? Math.round(num) : fallback;
@@ -103,11 +99,8 @@ async function sendExpiryWarningToAuthor(params: { chatId: string; mediaType: Me
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true } }), signal: controller.signal });
     return Boolean(res?.ok);
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  } catch { return false; }
+  finally { clearTimeout(timeoutId); }
 }
 export async function processExpiryRemindersAction(nowMs: number = Date.now()): Promise<{ success: boolean; slotKey: string | null; sentTracks: number; sentVideos: number }> {
   const slotKey = getActiveReminderSlotKey(nowMs);
@@ -121,27 +114,20 @@ export async function processExpiryRemindersAction(nowMs: number = Date.now()): 
   const authorIds = Array.from(new Set([...candidateTracks, ...candidateVideos].map((doc: any) => String(doc?.authorId?._id || doc?.authorId || doc?.userId || "").trim()).filter((id) => Types.ObjectId.isValid(id)))).map((id) => new Types.ObjectId(id));
   const authors = authorIds.length > 0 ? await (User as any).find({ _id: { $in: authorIds } }).select("_id telegramChatId role isAdmin").lean() : [];
   const authorMap = new Map<string, any>(authors.map((u: any) => [String(u._id), u]));
-
+  const items = [...candidateTracks.map((d: any) => ({ mediaType: "track" as MediaKind, ModelRef: Track as any, cfg: trackCfg, doc: d })), ...candidateVideos.map((d: any) => ({ mediaType: "video" as MediaKind, ModelRef: Video as any, cfg: videoCfg, doc: d }))];
   let sentTracks = 0;
-  for (const doc of candidateTracks) {
-    const aid = String(doc?.authorId?._id || doc?.authorId || doc?.userId || "").trim();
-    const author = authorMap.get(aid);
-    if (isExemptFromExpiry(author, aid)) continue;
-    const chatId = String(author?.telegramChatId || "").trim();
-    if (!chatId) continue;
-    const ok = await sendExpiryWarningToAuthor({ chatId, mediaType: "track", title: String(doc.title || ""), singer: String(doc.singer || ""), expiresAt: new Date(doc.expiresAt), dailyPrice: trackCfg.dailyPrice, monthlyPrice: trackCfg.monthlyPrice });
-    if (ok) { await (Track as any).updateOne({ _id: doc._id }, { $set: { expiryReminderSentAt: now, expiryReminderSlotKey: slotKey }, $inc: { expiryReminderCount: 1 } }); sentTracks += 1; }
-  }
-
   let sentVideos = 0;
-  for (const doc of candidateVideos) {
+  for (const { mediaType, ModelRef, cfg, doc } of items) {
     const aid = String(doc?.authorId?._id || doc?.authorId || doc?.userId || "").trim();
     const author = authorMap.get(aid);
     if (isExemptFromExpiry(author, aid)) continue;
     const chatId = String(author?.telegramChatId || "").trim();
     if (!chatId) continue;
-    const ok = await sendExpiryWarningToAuthor({ chatId, mediaType: "video", title: String(doc.title || ""), singer: String(doc.singer || ""), expiresAt: new Date(doc.expiresAt), dailyPrice: videoCfg.dailyPrice, monthlyPrice: videoCfg.monthlyPrice });
-    if (ok) { await (Video as any).updateOne({ _id: doc._id }, { $set: { expiryReminderSentAt: now, expiryReminderSlotKey: slotKey }, $inc: { expiryReminderCount: 1 } }); sentVideos += 1; }
+    const ok = await sendExpiryWarningToAuthor({ chatId, mediaType, title: String(doc.title || ""), singer: String(doc.singer || ""), expiresAt: new Date(doc.expiresAt), dailyPrice: cfg.dailyPrice, monthlyPrice: cfg.monthlyPrice });
+    if (ok) {
+      await ModelRef.updateOne({ _id: doc._id }, { $set: { expiryReminderSentAt: now, expiryReminderSlotKey: slotKey }, $inc: { expiryReminderCount: 1 } });
+      if (mediaType === "video") sentVideos += 1; else sentTracks += 1;
+    }
   }
   return { success: true, slotKey, sentTracks, sentVideos };
 }
@@ -155,6 +141,9 @@ export async function applyPlacementTariffAction(params: { userId: string; media
     const TargetModel: any = params.mediaType === "video" ? Video : Track;
     const [user, doc] = await Promise.all([(User as any).findById(params.userId).select("_id role isAdmin").lean(), TargetModel.findById(params.mediaId)]);
     if (!user || !doc) return { success: false, errorCode: "NOT_FOUND" };
+    const docOwnerId = String(doc?.authorId?._id || doc?.authorId || doc?.author?._id || doc?.author || doc?.userId || "").trim();
+    const isAdmin = user?.role === "admin" || user?.isAdmin === true;
+    if (!isAdmin && docOwnerId && docOwnerId !== String(params.userId)) return { success: false, errorCode: "FORBIDDEN_OWNER_ONLY" };
     const { price, days } = await getTariffPriceAndDays(params.mediaType, params.tariff);
     const paidAmount = params.amount !== undefined && Number.isFinite(Number(params.amount)) ? Math.round(Number(params.amount)) : price;
     if (paidAmount < price) return { success: false, errorCode: "INSUFFICIENT_AMOUNT", requiredAmount: price };

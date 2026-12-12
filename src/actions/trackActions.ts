@@ -1,4 +1,5 @@
 "use server";
+import mongoose, { Types } from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
 import { Track } from "@/models/Track";
 import User from "@/models/User";
@@ -6,14 +7,11 @@ import { revalidatePath } from "next/cache";
 import ImageKit from "@imagekit/nodejs";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
-import { Types } from "mongoose";
-
 const imagekit = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY || "dummy_key" });
 const DAY_MS = 24 * 60 * 60 * 1000;
-
+const MediaPurchaseModel = mongoose.models.MediaPurchase;
 interface CreateTrackInput { title: string; singer: string; genre: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; isPaid?: boolean; audioUrl: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover: string; coverFileId?: string; authorId: string; }
 interface UpdateTrackInput { trackId: string; title?: string; singer?: string; genre?: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; audioUrl?: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover?: string; coverFileId?: string; }
-
 function resolveTrackChatId(explicitChatId?: string): string {
   return explicitChatId || process.env.TELEGRAM_TRACK_CHAT_ID || process.env.TELEGRAM_TRACK_CHANNEL_ID || process.env.TELEGRAM_CHANNEL_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || "@uzbekistonovozi_track";
 }
@@ -31,7 +29,6 @@ function isUnlimitedUser(userDoc: any, userId: string): boolean {
   const idStr = String(userId || userDoc?._id || "");
   return Boolean(idStr && getUnlimitedIds().includes(idStr));
 }
-
 export async function createTrackAction(data: CreateTrackInput) {
   try {
     await dbConnect();
@@ -43,25 +40,11 @@ export async function createTrackAction(data: CreateTrackInput) {
     const expiresAt = paidFlag ? new Date(Date.now() + (unlimited ? 365 : 30) * DAY_MS) : null;
     const fixedAudioUrl = data.audioUrl.includes("/api/videos/stream/") ? data.audioUrl.replace("/api/videos/stream/", "/api/tracks/stream/") : data.audioUrl;
     const newTrack = new Track({
-      title: data.title,
-      singer: data.singer || "Номаълум ижрочи",
-      genre: data.genre || "Pop",
-      contentType: data.contentType || "song",
-      downloadPrice: resolveDownloadPrice(data.downloadPrice),
-      paymentId: data.paymentId || undefined,
-      audioUrl: fixedAudioUrl,
-      audioFileId: data.audioFileId || "",
-      telegramMessageId: data.telegramMessageId || undefined,
-      telegramChatId: resolveTrackChatId(data.telegramChatId),
-      cover: data.cover || "/default-cover.webp",
-      coverFileId: data.coverFileId || "",
-      authorId: data.authorId,
-      status: paidFlag ? "ACTIVE" : "EXPIRED",
-      expiresAt,
-      isPaid: paidFlag,
-      isPaidActive: paidFlag,
-      plays: 0,
-      downloadsCount: 0,
+      title: data.title, singer: data.singer || "Номаълум ижрочи", genre: data.genre || "Pop", contentType: data.contentType || "song",
+      downloadPrice: resolveDownloadPrice(data.downloadPrice), paymentId: data.paymentId || undefined, audioUrl: fixedAudioUrl,
+      audioFileId: data.audioFileId || "", telegramMessageId: data.telegramMessageId || undefined, telegramChatId: resolveTrackChatId(data.telegramChatId),
+      cover: data.cover || "/default-cover.webp", coverFileId: data.coverFileId || "", authorId: data.authorId,
+      status: paidFlag ? "ACTIVE" : "EXPIRED", expiresAt, isPaid: paidFlag, isPaidActive: paidFlag, plays: 0, downloadsCount: 0,
     });
     await newTrack.save();
     revalidatePath("/tracks");
@@ -74,7 +57,6 @@ export async function createTrackAction(data: CreateTrackInput) {
     return { success: false, errorCode: "SERVER_ERROR" };
   }
 }
-
 export async function updateTrackAction(data: UpdateTrackInput) {
   try {
     await dbConnect();
@@ -111,7 +93,6 @@ export async function updateTrackAction(data: UpdateTrackInput) {
     return { success: false, errorCode: "SERVER_ERROR" };
   }
 }
-
 export async function checkTrackDownloadAccessAction(trackId: string): Promise<{ allowed: boolean; reason?: "UNAUTHORIZED" | "NOT_FOUND" | "PAYMENT_REQUIRED" }> {
   try {
     if (!trackId || !Types.ObjectId.isValid(trackId)) return { allowed: false, reason: "NOT_FOUND" };
@@ -125,9 +106,13 @@ export async function checkTrackDownloadAccessAction(trackId: string): Promise<{
     const authorUser = authorId ? (authorId === userId ? user : await (User as any).findById(authorId).lean().catch(() => null)) : null;
     if (isUnlimitedUser(user, userId) || isUnlimitedUser(authorUser, authorId) || (authorId && authorId === userId)) return { allowed: true };
     const purchasedList: any[] = user.purchasedTracks || [];
-    const hasPurchased = purchasedList.some((pid: any) => pid?.toString() === trackId.toString());
-    if (!hasPurchased) return { allowed: false, reason: "PAYMENT_REQUIRED" };
-    return { allowed: true };
+    const hasPurchasedInUser = purchasedList.some((pid: any) => pid?.toString() === trackId.toString());
+    if (hasPurchasedInUser) return { allowed: true };
+    if (MediaPurchaseModel) {
+      const paidTx = await (MediaPurchaseModel as any).findOne({ userId: new Types.ObjectId(userId), mediaType: "track", mediaId: new Types.ObjectId(trackId), status: "PAID" }).select("_id").lean();
+      if (paidTx) return { allowed: true };
+    }
+    return { allowed: false, reason: "PAYMENT_REQUIRED" };
   } catch {
     return { allowed: false, reason: "PAYMENT_REQUIRED" };
   }

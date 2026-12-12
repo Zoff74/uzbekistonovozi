@@ -8,13 +8,11 @@ import { revalidatePath } from "next/cache";
 import ImageKit from "@imagekit/nodejs";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
-
 const imagekit = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY || "dummy_key" });
 const DAY_MS = 24 * 60 * 60 * 1000;
-
+const MediaPurchaseModel = mongoose.models.MediaPurchase;
 interface CreateVideoInput { title: string; singer: string; genre?: string; categoryId?: string; categorySlug?: string; duration?: string; downloadPrice?: number; paymentId?: string; isPaid?: boolean; cover: string; coverFileId?: string; authorId: string; telegramUrl: string; }
 interface UpdateVideoInput { videoId: string; title?: string; singer?: string; genre?: string; categoryId?: string; categorySlug?: string; duration?: string; downloadPrice?: number; paymentId?: string; telegramUrl?: string; cover?: string; coverFileId?: string; }
-
 function resolveVideoDownloadPrice(rawPrice?: number): number {
   const defaultPrice = Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 10000);
   const fallback = Number.isFinite(defaultPrice) && defaultPrice >= 0 ? Math.round(defaultPrice) : 10000;
@@ -47,7 +45,6 @@ async function resolveCategoryObjectId(params: { categoryId?: string; categorySl
   }
   return null;
 }
-
 export async function createVideoAction(data: CreateVideoInput) {
   try {
     await dbConnect();
@@ -60,24 +57,10 @@ export async function createVideoAction(data: CreateVideoInput) {
     const expiresAt = paidFlag ? new Date(Date.now() + (unlimited ? 365 : 30) * DAY_MS) : null;
     const resolvedCategoryId = await resolveCategoryObjectId({ categoryId, categorySlug, genre });
     const newVideo = new Video({
-      title,
-      singer: singer || "Номаълум ижрочи",
-      genre: genre || "Clip",
-      categoryId: resolvedCategoryId,
-      duration: duration || "3:45",
-      downloadPrice: resolveVideoDownloadPrice(downloadPrice),
-      paymentId: paymentId || undefined,
-      telegramUrl,
-      videoUrl: telegramUrl,
-      cover: cover || "/default-cover.webp",
-      coverFileId: coverFileId || "",
-      authorId,
-      status: paidFlag ? "ACTIVE" : "EXPIRED",
-      expiresAt,
-      isPaid: paidFlag,
-      isPaidActive: paidFlag,
-      views: 0,
-      downloadsCount: 0,
+      title, singer: singer || "Номаълум ижрочи", genre: genre || "Clip", categoryId: resolvedCategoryId, duration: duration || "3:45",
+      downloadPrice: resolveVideoDownloadPrice(downloadPrice), paymentId: paymentId || undefined, telegramUrl, videoUrl: telegramUrl,
+      cover: cover || "/default-cover.webp", coverFileId: coverFileId || "", authorId, status: paidFlag ? "ACTIVE" : "EXPIRED",
+      expiresAt, isPaid: paidFlag, isPaidActive: paidFlag, views: 0, downloadsCount: 0,
     });
     await newVideo.save();
     revalidatePath("/videos");
@@ -89,7 +72,6 @@ export async function createVideoAction(data: CreateVideoInput) {
     return { success: false, errorCode: "SERVER_ERROR" };
   }
 }
-
 export async function updateVideoAction(data: UpdateVideoInput) {
   try {
     await dbConnect();
@@ -124,7 +106,6 @@ export async function updateVideoAction(data: UpdateVideoInput) {
     return { success: false, errorCode: "SERVER_ERROR" };
   }
 }
-
 export async function checkVideoDownloadAccessAction(videoId: string): Promise<{ allowed: boolean; reason?: "UNAUTHORIZED" | "NOT_FOUND" | "PAYMENT_REQUIRED" }> {
   try {
     if (!videoId || !Types.ObjectId.isValid(videoId)) return { allowed: false, reason: "NOT_FOUND" };
@@ -139,8 +120,12 @@ export async function checkVideoDownloadAccessAction(videoId: string): Promise<{
     if (isUnlimitedUser(user, userId) || isUnlimitedUser(authorUser, authorId) || (authorId && authorId === userId)) return { allowed: true };
     const purchasedList: any[] = user.purchasedVideos || [];
     const hasPurchased = purchasedList.some((pid: any) => pid?.toString() === videoId.toString());
-    if (!hasPurchased) return { allowed: false, reason: "PAYMENT_REQUIRED" };
-    return { allowed: true };
+    if (hasPurchased) return { allowed: true };
+    if (MediaPurchaseModel) {
+      const paidTx = await (MediaPurchaseModel as any).findOne({ userId: new Types.ObjectId(userId), mediaType: "video", mediaId: new Types.ObjectId(videoId), status: "PAID" }).select("_id").lean();
+      if (paidTx) return { allowed: true };
+    }
+    return { allowed: false, reason: "PAYMENT_REQUIRED" };
   } catch {
     return { allowed: false, reason: "PAYMENT_REQUIRED" };
   }

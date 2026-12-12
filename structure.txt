@@ -67,6 +67,8 @@
 │   │   │   │   └── [type]
 │   │   │   │       └── [id]
 │   │   │   │           └── route.ts
+│   │   │   ├── health
+│   │   │   │   └── route.ts
 │   │   │   ├── imagekit-auth
 │   │   │   │   └── route.ts
 │   │   │   ├── instruments

@@ -25,10 +25,7 @@ async function isAuthorizedBotAdmin(params: { adminTelegramChatId?: string; admi
   const chatId = String(params.adminTelegramChatId || "").trim();
   const adminUserId = String(params.adminUserId || "").trim();
   const envAdminChatId = String(process.env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
-  const adminIds = String(process.env.ADMIN_USER_IDS || process.env.UNLIMITED_USER_IDS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const adminIds = String(process.env.ADMIN_USER_IDS || process.env.UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
   if (chatId && envAdminChatId && chatId === envAdminChatId) return true;
   if (adminUserId && adminIds.includes(adminUserId)) return true;
   await dbConnect();
@@ -44,20 +41,11 @@ async function isAuthorizedBotAdmin(params: { adminTelegramChatId?: string; admi
 }
 export async function POST(req: NextRequest) {
   try {
-    if (!isBotRequestAuthorized(req)) {
-      return NextResponse.json({ success: false, error: "UNAUTHORIZED_BOT_REQUEST" }, { status: 401 });
-    }
+    if (!isBotRequestAuthorized(req)) return NextResponse.json({ success: false, error: "UNAUTHORIZED_BOT_REQUEST" }, { status: 401 });
     const body = await req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return NextResponse.json({ success: false, error: "INVALID_JSON_BODY" }, { status: 400 });
-    }
-    const adminAllowed = await isAuthorizedBotAdmin({
-      adminTelegramChatId: body.adminTelegramChatId ?? body.fromChatId,
-      adminUserId: body.adminUserId,
-    });
-    if (!adminAllowed) {
-      return NextResponse.json({ success: false, error: "FORBIDDEN_ADMIN_ONLY" }, { status: 403 });
-    }
+    if (!body || typeof body !== "object") return NextResponse.json({ success: false, error: "INVALID_JSON_BODY" }, { status: 400 });
+    const adminAllowed = await isAuthorizedBotAdmin({ adminTelegramChatId: body.adminTelegramChatId ?? body.fromChatId, adminUserId: body.adminUserId });
+    if (!adminAllowed) return NextResponse.json({ success: false, error: "FORBIDDEN_ADMIN_ONLY" }, { status: 403 });
     const userId = String(body.userId || "").trim();
     const mediaType = String(body.mediaType || "").trim().toLowerCase();
     const receiptId = String(body.receiptId || "").trim();
@@ -72,22 +60,13 @@ export async function POST(req: NextRequest) {
     if (botToken && targetChatId) {
       const mediaLabel = mediaType === "video" ? "видео / клип" : "трек";
       const receiptLabel = receiptId ? ` (чек #${receiptId})` : "";
-      const text = [
-        `❌ <b>Оплата не подтверждена${receiptLabel}</b>`,
-        `При проверке оплаты за скачивание (${mediaLabel}) обнаружена ошибка или платёж не поступил.`,
-        `Проверьте сумму и реквизиты и отправьте чек повторно.`,
-      ].join("\n");
-      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: targetChatId,
-          text,
-          parse_mode: "HTML",
-          disable_web_page_preview: true,
-        }),
-      }).catch(() => null);
-      notifiedUser = Boolean(tgRes?.ok);
+      const text = [`❌ <b>Оплата не подтверждена${receiptLabel}</b>`, `При проверке оплаты за скачивание (${mediaLabel}) обнаружена ошибка или платёж не поступил.`, `Проверьте сумму и реквизиты и отправьте чек повторно.`].join("\n");
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: targetChatId, text, parse_mode: "HTML", disable_web_page_preview: true }), signal: controller.signal });
+        notifiedUser = Boolean(tgRes?.ok);
+      } catch { notifiedUser = false; } finally { clearTimeout(timeoutId); }
     }
     return NextResponse.json({ success: true, notifiedUser, receiptId: receiptId || null }, { status: 200 });
   } catch (error) {

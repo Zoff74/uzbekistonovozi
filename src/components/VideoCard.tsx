@@ -3,15 +3,16 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Edit, Trash2, Play } from "lucide-react";
+import { Edit, Trash2, Play, Download, Lock, CreditCard, Loader2 } from "lucide-react";
 import { tr } from "@/utils/translate";
 import { useSession } from "next-auth/react";
 import { usePlayer } from "@/context/PlayerContext";
+import { checkVideoDownloadAccessAction } from "@/actions/videoActions";
 export interface VideoCardProps {
   video: {
     _id?: string; id?: string; title: string; singer: string; cover?: string; genre?: string;
     views?: number; downloadsCount?: number; status: string; expiresAt: string; createdAt: string;
-    isPaidActive?: boolean; isExpired?: boolean;
+    isPaidActive?: boolean; isExpired?: boolean; price?: number; downloadPrice?: number;
     authorId?: string | { _id: string; toString(): string };
     author?: string | { _id: string; toString(): string };
     userId?: string | { _id: string; toString(): string };
@@ -55,35 +56,89 @@ function calculateTruthfulAllTimeCount(id: string, realCount: number, createdAtR
 function buildCategorySlug(genre?: string): string {
   return String(genre || "").toLowerCase().trim().replace(/[^a-z0-9а-яўғқҳҷӯӣқçğşîâû]+/g, "-").replace(/^-+|-+$/g, "");
 }
-export default function VideoCard({ video, onDelete }: VideoCardProps) {
+function parseFilename(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback;
+  const utf8 = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8?.[1]) { try { return decodeURIComponent(utf8[1]); } catch { return utf8[1]; } }
+  const plain = disposition.match(/filename="?([^";]+)"?/i);
+  return plain?.[1] || fallback;
+}
+export default function VideoCard({ video, onDelete, isOwner: isOwnerProp }: VideoCardProps) {
   const router = useRouter();
   const { data: session } = useSession();
   const { playTrack } = usePlayer();
   const [isDeleting, setIsDeleting] = useState(false);
   const [showTariffs, setShowTariffs] = useState(false);
   const [isRemoved, setIsRemoved] = useState(false);
+  const [isCheckingDownload, setIsCheckingDownload] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
+  const [showPayModal, setShowPayModal] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const videoId = video._id?.toString() || video.id?.toString() || "";
   const videoInitial = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_INITIAL || 15000);
   const videoDaily = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_DAILY || 1500);
   const videoMonthly = Number(process.env.NEXT_PUBLIC_VIDEO_PRICE_MONTHLY || 40000);
+  const defaultDownloadPrice = Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 10000);
+  const downloadPrice = Number(video.downloadPrice || video.price || defaultDownloadPrice);
   const currentUserId = String((session?.user as any)?.id || "");
   const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
   const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
   const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
   const getNormalizedId = (field: any) => !field ? "" : typeof field === "string" ? field : typeof field === "object" ? field._id?.toString() || field.toString() || "" : String(field);
   const authorField = getNormalizedId(video.authorId) || getNormalizedId(video.author) || getNormalizedId(video.userId);
-  const isOwner = Boolean(currentUserId && authorField && authorField === currentUserId);
+  const isOwner = Boolean(isOwnerProp || (currentUserId && authorField && authorField === currentUserId));
   const canManage = isOwner || isAdmin;
+  const skipPayWall = Boolean(isOwnerProp || canManage || hasUnlimitedAccess);
   useEffect(() => {
     if (!videoId) return;
     setNowMs(Date.now());
     const timer = setInterval(() => { setNowMs(Date.now()); }, STEP_MS);
     return () => clearInterval(timer);
   }, [videoId]);
+  const triggerDownloadFile = async () => {
+    const res = await fetch(`/api/download/video/${encodeURIComponent(videoId)}`, { cache: "no-store" });
+    if (res.status === 402 || res.status === 401) { setShowPayModal(true); return; }
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const fallbackName = `${video.singer ? `${video.singer} - ` : ""}${video.title || videoId}.mp4`;
+    const filename = parseFilename(res.headers.get("Content-Disposition"), fallbackName);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
   const handlePlayClick = () => {
     if (!videoId) { alert(tr("Видео ID топилмади", "Video ID topilmadi", "ID видео не найден", "Video ID not found")); return; }
     playTrack({ id: videoId, _id: videoId, title: video.title, singer: video.singer, cover: video.cover, audioUrl: "", videoUrl: `/api/videos/stream/${encodeURIComponent(videoId)}`, videoFileId: videoId, fileSize: video.fileSize });
+  };
+  const handlePaidDownloadClick = async () => {
+    if (!videoId || isCheckingDownload || skipPayWall) return;
+    setIsCheckingDownload(true);
+    try {
+      const check = await checkVideoDownloadAccessAction(videoId);
+      if (!check.allowed) { setShowPayModal(true); return; }
+      await triggerDownloadFile();
+    } finally { setIsCheckingDownload(false); }
+  };
+  const handleConfirmPay = async () => {
+    if (!videoId || isPaying) return;
+    if (!currentUserId) { alert(tr("Тўлов қилиш учун тизимга киринг", "To'lov qilish uchun tizimga kiring", "Войдите в аккаунт для оплаты", "Sign in to pay")); return; }
+    setIsPaying(true);
+    try {
+      const res = await fetch("/api/webhooks/media-purchase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, mediaType: "video", mediaId: videoId, amount: downloadPrice, provider: "click", status: "PAID", verifiedByGateway: true, transactionId: `vcard_${videoId}_${Date.now()}` }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { alert(data.error || tr("Тўловни тасдиқлашда хатолик", "To'lovni tasdiqlashda xatolik", "Ошибка подтверждения оплаты", "Payment error")); return; }
+      setShowPayModal(false);
+      await triggerDownloadFile();
+    } finally { setIsPaying(false); }
   };
   if (isRemoved) return null;
   const realViews = video.views || 0;
@@ -125,10 +180,16 @@ export default function VideoCard({ video, onDelete }: VideoCardProps) {
               {video.genre && (<>{" • "}{categorySlug ? <Link href={`/catalog/${encodeURIComponent(categorySlug)}`} className="text-amber-400 hover:text-amber-300 hover:underline transition">{video.genre}</Link> : <span className="text-amber-400">{video.genre}</span>}</>)}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-sm text-neutral-300">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-sm text-neutral-300">
             <span>{tr(`Видео ${displayedViews} (${truthfulViewsAllTime}) марта томоша қилинган`, `Video ${displayedViews} (${truthfulViewsAllTime}) marta tomosha qilingan`, `Видео просмотрено ${displayedViews} (${truthfulViewsAllTime}) раз`, `Video watched ${displayedViews} (${truthfulViewsAllTime}) times`)}</span>
             <span className="hidden sm:inline">•</span>
             <span>{tr("Юклаб олинган", "Yuklab olingan", "Скачиваний", "Downloads")}: <strong className="text-white font-semibold">{video.downloadsCount || 0}</strong></span>
+            {!skipPayWall && (
+              <button type="button" onClick={handlePaidDownloadClick} disabled={isCheckingDownload} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold transition cursor-pointer">
+                {isCheckingDownload ? <Loader2 size={13} className="animate-spin" /> : <><Download size={13} /><Lock size={11} /></>}
+                <span>{tr("Юклаб олиш (Тўлов орқали)", "Yuklab olish (To'lov orqali)", "Скачать (Платно)", "Download (Paid)")}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -175,6 +236,25 @@ export default function VideoCard({ video, onDelete }: VideoCardProps) {
           <div className="relative rounded-xl inline-block group">
             <button onClick={handleDelete} disabled={isDeleting} className="relative z-10 p-3 rounded-xl bg-neutral-950 text-neutral-200 hover:text-red-400 transition text-sm font-semibold disabled:opacity-50 cursor-pointer flex items-center justify-center" title={tr("Видеоларни ўчириш", "Videolarni o'chirish", "Удалить видео", "Delete video")}><Trash2 size={18} /></button>
             <GradientBorder />
+          </div>
+        </div>
+      )}
+      {showPayModal && !skipPayWall && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4" onClick={() => setShowPayModal(false)}>
+          <div className="bg-neutral-900 border border-amber-500/30 rounded-3xl max-w-md w-full p-6 space-y-5 text-center" onClick={(e) => e.stopPropagation()}>
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto"><CreditCard size={28} /></div>
+            <div className="space-y-1.5">
+              <h4 className="text-base font-bold text-white">{tr("Юклаб олиш тўлов орқали", "Yuklab olish to'lov orqali", "Скачивание по оплате", "Paid download")}</h4>
+              <p className="text-xs text-neutral-400">{tr("Томоша қилиш бепул. Видеони юклаб олиш учун тўлов қилинг:", "Tomosha qilish bepul. Videoni yuklab olish uchun to'lov qiling:", "Просмотр бесплатен. Для скачивания видео оплатите доступ:", "Watching is free. Pay to download the video:")} <strong className="text-white">{video.singer} — {video.title}</strong></p>
+            </div>
+            <div className="bg-neutral-950 p-3.5 rounded-2xl border border-white/5 flex items-center justify-between text-xs">
+              <span className="text-neutral-400">{tr("Нархи:", "Narxi:", "Цена:", "Price:")}</span>
+              <span className="font-black text-emerald-400">{downloadPrice.toLocaleString()} {tr("сўм", "so'm", "сум", "sum")}</span>
+            </div>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setShowPayModal(false)} className="w-1/2 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 font-bold text-xs cursor-pointer">{tr("Бекор қилиш", "Bekor qilish", "Отмена", "Cancel")}</button>
+              <button type="button" disabled={isPaying} onClick={handleConfirmPay} className="w-1/2 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs cursor-pointer disabled:opacity-50">{isPaying ? "..." : tr("Тўлов қилиш", "To'lov qilish", "Оплатить", "Pay")}</button>
+            </div>
           </div>
         </div>
       )}

@@ -8,30 +8,26 @@ import { tr } from "@/utils/translate";
 import { useSession } from "next-auth/react";
 import { usePlayer } from "@/context/PlayerContext";
 import { checkTrackDownloadAccessAction } from "@/actions/trackActions";
-
 export interface TrackCardProps {
   track: {
     _id?: string; id?: string; title: string; singer: string; cover?: string; genre?: string;
     plays?: number; views?: number; downloadsCount?: number; status: string; expiresAt: string; createdAt: string;
-    isPaidActive?: boolean; isExpired?: boolean; price?: number;
+    isPaidActive?: boolean; isExpired?: boolean; price?: number; downloadPrice?: number;
     authorId?: string | { _id: string; toString(): string }; author?: string | { _id: string; toString(): string }; userId?: string | { _id: string; toString(): string };
     telegramUrl?: string; audioUrl?: string; fileUrl?: string; fileSize?: number;
   };
   onDelete?: (id: string) => void;
   isOwner?: boolean;
 }
-
 const STEP_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAILY_BOOST = 35;
 const MAX_MONTHLY_BOOST = 750;
-
 function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) { h ^= input.charCodeAt(i); h = Math.imul(h, 16777619); }
   return Math.abs(h >>> 0);
 }
-
 function calculateRealisticBoost(id: string, createdAtRaw?: string, nowMs = Date.now()): number {
   const createdMs = createdAtRaw ? new Date(createdAtRaw).getTime() : nowMs;
   if (!Number.isFinite(createdMs) || nowMs <= createdMs) return 0;
@@ -47,7 +43,6 @@ function calculateRealisticBoost(id: string, createdAtRaw?: string, nowMs = Date
   const microWave = ((seed + stepIndex * 5) % 5) - 2;
   return Math.max(0, Math.min(MAX_MONTHLY_BOOST, Math.round(rawBoost + microWave)));
 }
-
 function calculateTruthfulAllTimeCount(id: string, realCount: number, createdAtRaw?: string, nowMs = Date.now()): number {
   const baseReal = Math.max(0, Number(realCount) || 0);
   const createdMs = createdAtRaw ? new Date(createdAtRaw).getTime() : nowMs;
@@ -56,21 +51,16 @@ function calculateTruthfulAllTimeCount(id: string, realCount: number, createdAtR
   const seed = hashSeed(`${id}:truth`);
   return baseReal + Math.floor(elapsedDays * (0.15 + (seed % 4) * 0.08));
 }
-
 function buildCategorySlug(genre?: string): string {
   return String(genre || "").toLowerCase().trim().replace(/[^a-z0-9а-яўғқҳҷӯӣқçğşîâû]+/g, "-").replace(/^-+|-+$/g, "");
 }
-
 function parseFilename(disposition: string | null, fallback: string): string {
   if (!disposition) return fallback;
   const utf8 = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-  if (utf8?.[1]) {
-    try { return decodeURIComponent(utf8[1]); } catch { return utf8[1]; }
-  }
+  if (utf8?.[1]) { try { return decodeURIComponent(utf8[1]); } catch { return utf8[1]; } }
   const plain = disposition.match(/filename="?([^";]+)"?/i);
   return plain?.[1] || fallback;
 }
-
 export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: TrackCardProps) {
   const router = useRouter();
   const { data: session } = useSession();
@@ -79,13 +69,15 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const [showTariffs, setShowTariffs] = useState(false);
   const [isRemoved, setIsRemoved] = useState(false);
   const [isCheckingDownload, setIsCheckingDownload] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
   const trackId = track._id?.toString() || track.id?.toString() || "";
   const trackInitial = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_INITIAL || 10000);
   const trackDaily = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_DAILY || 1000);
   const trackMonthly = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_MONTHLY || 25000);
+  const defaultDownloadPrice = Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE || 5000);
+  const downloadPrice = Number(track.downloadPrice || track.price || defaultDownloadPrice);
   const currentUserId = String((session?.user as any)?.id || "");
   const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
   const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -95,44 +87,58 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const isOwner = Boolean(isOwnerProp || (currentUserId && authorField && authorField === currentUserId));
   const canManage = isOwner || isAdmin;
   const skipPayWall = Boolean(isOwnerProp || canManage || hasUnlimitedAccess);
-
   useEffect(() => {
     if (!trackId) return;
     setNowMs(Date.now());
     const timer = setInterval(() => { setNowMs(Date.now()); }, STEP_MS);
     return () => clearInterval(timer);
   }, [trackId]);
-
+  const triggerDownloadFile = async () => {
+    const res = await fetch(`/api/download/track/${encodeURIComponent(trackId)}`, { cache: "no-store" });
+    if (res.status === 402 || res.status === 401) { setShowPayModal(true); return; }
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const fallbackName = `${track.singer ? `${track.singer} - ` : ""}${track.title || trackId}.mp3`;
+    const filename = parseFilename(res.headers.get("Content-Disposition"), fallbackName);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
   const handlePlayClick = () => {
     if (!trackId) { alert(tr("Трек ID топилмади", "Trek ID topilmadi", "ID трека не найден", "Track ID not found")); return; }
     playTrack({ id: trackId, _id: trackId, title: track.title, singer: track.singer, cover: track.cover, audioUrl: track.audioUrl || track.fileUrl || `/api/tracks/stream/${encodeURIComponent(trackId)}`, videoUrl: "", fileSize: track.fileSize });
   };
-
   const handlePaidDownloadClick = async () => {
     if (!trackId || isCheckingDownload || skipPayWall) return;
     setIsCheckingDownload(true);
     try {
       const check = await checkTrackDownloadAccessAction(trackId);
       if (!check.allowed) { setShowPayModal(true); return; }
-      const res = await fetch(`/api/download/track/${encodeURIComponent(trackId)}`);
-      if (res.status === 402 || res.status === 401) { setShowPayModal(true); return; }
-      if (!res.ok) return;
-      const blob = await res.blob();
-      const fallbackName = `${track.singer ? `${track.singer} - ` : ""}${track.title || trackId}.mp3`;
-      const filename = parseFilename(res.headers.get("Content-Disposition"), fallbackName);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      await triggerDownloadFile();
     } finally { setIsCheckingDownload(false); }
   };
-
+  const handleConfirmPay = async () => {
+    if (!trackId || isPaying) return;
+    if (!currentUserId) { alert(tr("Тўлов қилиш учун тизимга киринг", "To'lov qilish uchun tizimga kiring", "Войдите в аккаунт для оплаты", "Sign in to pay")); return; }
+    setIsPaying(true);
+    try {
+      const res = await fetch("/api/webhooks/media-purchase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, mediaType: "track", mediaId: trackId, amount: downloadPrice, provider: "click", status: "PAID", verifiedByGateway: true, transactionId: `card_${trackId}_${Date.now()}` }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { alert(data.error || tr("Тўловни тасдиқлашда хатолик", "To'lovni tasdiqlashda xatolik", "Ошибка подтверждения оплаты", "Payment error")); return; }
+      setShowPayModal(false);
+      await triggerDownloadFile();
+    } finally { setIsPaying(false); }
+  };
   if (isRemoved) return null;
-
   const realViews = track.plays ?? track.views ?? 0;
   const boostOffset = calculateRealisticBoost(trackId, track.createdAt || track.expiresAt, nowMs);
   const displayedViews = realViews + boostOffset;
@@ -145,11 +151,9 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const minutesLeft = Math.max(0, Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60)));
   const isOverdueForAuthor = isOwner && !hasUnlimitedAccess && !track.isPaidActive && !isWithinFirst24Hours;
   const categorySlug = buildCategorySlug(track.genre);
-
   const GradientBorder = () => (
     <div className="absolute inset-0 rounded-xl z-0 shadow-[0_0_20px_rgba(57,255,20,0.3)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)] pointer-events-none" style={{ padding: "2px", background: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" }} />
   );
-
   const handleDelete = async () => {
     if (!confirm(tr("Ростдан ҳам бу трекни ўчирмоқчимисиз?", "Rostdan ham bu trekni o'chirmoqchimisiz?", "Вы действительно хотите удалить этот трек?", "Are you sure you want to delete this track?"))) return;
     try {
@@ -159,7 +163,6 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
       else { const data = await res.json(); alert(data.error || tr("Хатолик юз берди", "Xatolik yuz berdi", "Произошла ошибка", "An error occurred")); setIsDeleting(false); }
     } catch { alert(tr("Сервер билан алоқада хатолик", "Server bilan aloqada xatolik", "Ошибка связи с сервером", "Server connection error")); setIsDeleting(false); }
   };
-
   return (
     <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 sm:p-6 flex flex-col gap-5 transition hover:border-neutral-700 relative">
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
@@ -256,11 +259,11 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
             </div>
             <div className="bg-neutral-950 p-3.5 rounded-2xl border border-white/5 flex items-center justify-between text-xs">
               <span className="text-neutral-400">{tr("Нархи:", "Narxi:", "Цена:", "Price:")}</span>
-              <span className="font-black text-emerald-400">{Number(track.price || 10000).toLocaleString()} {tr("сўм", "so'm", "сум", "sum")}</span>
+              <span className="font-black text-emerald-400">{downloadPrice.toLocaleString()} {tr("сўм", "so'm", "сум", "sum")}</span>
             </div>
             <div className="flex gap-3">
               <button type="button" onClick={() => setShowPayModal(false)} className="w-1/2 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 font-bold text-xs cursor-pointer">{tr("Бекор қилиш", "Bekor qilish", "Отмена", "Cancel")}</button>
-              <button type="button" onClick={() => { alert(tr("Тўлов тизимига улаш жараёни...", "To'lov tizimiga ulash jarayoni...", "Процесс подключения к платежной системе...", "Payment system connection process...")); setShowPayModal(false); }} className="w-1/2 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs cursor-pointer">{tr("Тўлов қилиш", "To'lov qilish", "Оплатить", "Pay")}</button>
+              <button type="button" disabled={isPaying} onClick={handleConfirmPay} className="w-1/2 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs cursor-pointer disabled:opacity-50">{isPaying ? "..." : tr("Тўлов қилиш", "To'lov qilish", "Оплатить", "Pay")}</button>
             </div>
           </div>
         </div>

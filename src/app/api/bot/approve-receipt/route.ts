@@ -1,4 +1,3 @@
-//src/app/api/bot/approve-receipt/route.ts
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 import { NextRequest, NextResponse } from "next/server";
@@ -52,13 +51,14 @@ export async function POST(req: NextRequest) {
     const rawMediaType = String(body.mediaType || "").trim().toLowerCase();
     const mediaType: "track" | "video" | "" = rawMediaType === "track" || rawMediaType === "video" ? rawMediaType : "";
     const mediaId = String(body.mediaId || "").trim();
-    const amount = Number(body.amount ?? 0);
+    const rawAmount = Number(body.amount);
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount) : undefined;
     const receiptId = String(body.receiptId || "").trim();
     if (!userId || !mediaType || !mediaId) return NextResponse.json({ success: false, error: "MISSING_REQUIRED_FIELDS" }, { status: 400 });
     const transactionId = receiptId ? `bot_receipt:${receiptId}` : `bot_receipt:${mediaType}:${mediaId}:${userId}`;
     const result = await confirmMediaPurchaseAction({ userId, mediaType, mediaId, amount, provider: "telegram_bot_receipt", transactionId, verifiedByGateway: true });
     if (!result.success) return NextResponse.json({ success: false, error: result.errorCode || "CONFIRM_FAILED" }, { status: 422 });
-    return NextResponse.json({ success: true, transactionId, userId, mediaType, mediaId }, { status: 200 });
+    return NextResponse.json({ success: true, transactionId, userId, mediaType, mediaId, revenueRecipient: result.revenueRecipient, authorEarnedAmount: result.authorEarnedAmount, platformEarnedAmount: result.platformEarnedAmount }, { status: 200 });
   } catch (error) {
     console.error("🔥 [BOT APPROVE RECEIPT ERROR]:", error);
     return NextResponse.json({ success: false, error: "INTERNAL_SERVER_ERROR" }, { status: 500 });

@@ -8,12 +8,12 @@ import { dbConnect } from "@/lib/mongoose";
 import { Video } from "@/models/Video";
 import { Track } from "@/models/Track";
 import User from "@/models/User";
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import bigInt from "big-integer";
 const g = globalThis as any;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const MediaPurchaseModel = mongoose.models.MediaPurchase;
 function getUnlimitedIds(): string[] {
   return String(process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
 }
@@ -23,12 +23,6 @@ function isUnlimitedUser(userDoc: any, userId: string): boolean {
   const unlimitedIds = getUnlimitedIds();
   const idStr = String(userId || userDoc?._id || "");
   return Boolean(idStr && unlimitedIds.includes(idStr));
-}
-function isContentOverdue(item: any, nowMs: number): boolean {
-  if (!item || item.isPaidActive === true) return false;
-  const createdMs = item.createdAt ? new Date(item.createdAt).getTime() : 0;
-  if (!Number.isFinite(createdMs) || createdMs <= 0) return false;
-  return nowMs - createdMs > DAY_MS;
 }
 async function getDownloadTelegramClient(): Promise<TelegramClient> {
   if (g.__tgSharedVideoClient && g.__tgSharedVideoClient.connected) return g.__tgSharedVideoClient;
@@ -43,13 +37,13 @@ async function getDownloadTelegramClient(): Promise<TelegramClient> {
       await client.connect();
       g.__tgSharedVideoClient = client;
       return client;
-    } finally {
-      g.__tgSharedVideoClientPromise = null;
-    }
+    } finally { g.__tgSharedVideoClientPromise = null; }
   })();
   return g.__tgSharedVideoClientPromise;
 }
 function extractMessageId(doc: any): number {
+  const directMsgId = Number(doc?.telegramMessageId || 0);
+  if (Number.isFinite(directMsgId) && directMsgId > 0) return directMsgId;
   const candidates = [doc?.telegramUrl, doc?.videoUrl, doc?.audioUrl, doc?.telegramFileId];
   for (const candidate of candidates) {
     if (!candidate) continue;
@@ -88,23 +82,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const item = await TargetModel.findById(id).lean();
     if (!item) return NextResponse.json({ success: false, message: "Файл не найден" }, { status: 404 });
     const purchasedList: any[] = type === "video" ? currentUser.purchasedVideos || [] : currentUser.purchasedTracks || [];
-    const hasPurchased = purchasedList.some((pid: any) => pid?.toString() === id.toString());
-    const authorId = String(item.authorId?._id || item.authorId || item.userId || "");
-    const authorUser = authorId ? (authorId === userId ? currentUser : await (User as any).findById(authorId).lean().catch(() => null)) : null;
-    const isCurrentUserUnlimited = isUnlimitedUser(currentUser, userId);
-    const isAuthorUnlimited = isUnlimitedUser(authorUser, authorId);
-    const isAuthor = Boolean(authorId && authorId === userId);
-    const isOverdue = isContentOverdue(item, Date.now());
-    if (!isCurrentUserUnlimited && !isAuthorUnlimited && !hasPurchased && isOverdue) {
-      return NextResponse.json({ success: false, message: "Скачивание временно недоступно: срок оплаты размещения истек (Тўлов муддати ўтганлиги сабабли юклаб олиш вақтинча ёпиқ)" }, { status: 402 });
+    let hasPurchased = purchasedList.some((pid: any) => pid?.toString() === id.toString());
+    if (!hasPurchased && MediaPurchaseModel) {
+      const paidTx = await (MediaPurchaseModel as any).findOne({ userId: new Types.ObjectId(userId), mediaType: type, mediaId: new Types.ObjectId(id), status: "PAID" }).select("_id").lean();
+      hasPurchased = Boolean(paidTx);
     }
+    const authorId = String(item.authorId?._id || item.authorId || item.userId || "");
+    const isCurrentUserUnlimited = isUnlimitedUser(currentUser, userId);
+    const isAuthor = Boolean(authorId && authorId === userId);
     if (!isCurrentUserUnlimited && !isAuthor && !hasPurchased) {
       return NextResponse.json({ success: false, message: "Требуется оплата для скачивания оригинала" }, { status: 402 });
     }
     const client = await getDownloadTelegramClient();
-    const chatId = type === "video"
-      ? process.env.TELEGRAM_VIDEO_CHAT_ID || "@uzbekistonovozi_video"
-      : process.env.TELEGRAM_AUDIO_CHAT_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || process.env.TELEGRAM_CHAT_ID || "@uzbekistonovozi";
+    const chatId = type === "video" ? process.env.TELEGRAM_VIDEO_CHAT_ID || "@uzbekistonovozi_video" : process.env.TELEGRAM_AUDIO_CHAT_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || process.env.TELEGRAM_CHAT_ID || "@uzbekistonovozi";
     const entity = await client.getEntity(chatId);
     const messageIdNum = extractMessageId(item);
     let media: any = null;
