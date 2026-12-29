@@ -82,8 +82,7 @@ export default function VideoCard({ video, onDelete, isOwner: isOwnerProp }: Vid
   const downloadPrice = Number(video.downloadPrice || video.price || defaultDownloadPrice);
   const currentUserId = String((session?.user as any)?.id || "");
   const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
-  const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
+  const hasUnlimitedAccess = Boolean(isAdmin || (session?.user as any)?.isPrivilegedPoster);
   const getNormalizedId = (field: any) => !field ? "" : typeof field === "string" ? field : typeof field === "object" ? field._id?.toString() || field.toString() || "" : String(field);
   const authorField = getNormalizedId(video.authorId) || getNormalizedId(video.author) || getNormalizedId(video.userId);
   const isOwner = Boolean(isOwnerProp || (currentUserId && authorField && authorField === currentUserId));
@@ -113,7 +112,7 @@ export default function VideoCard({ video, onDelete, isOwner: isOwnerProp }: Vid
   };
   const handlePlayClick = () => {
     if (!videoId) { alert(tr("Видео ID топилмади", "Video ID topilmadi", "ID видео не найден", "Video ID not found")); return; }
-    playTrack({ id: videoId, _id: videoId, title: video.title, singer: video.singer, cover: video.cover, audioUrl: "", videoUrl: `/api/videos/stream/${encodeURIComponent(videoId)}`, videoFileId: videoId, fileSize: video.fileSize });
+    playTrack({ id: videoId, _id: videoId, title: video.title, singer: video.singer, cover: video.cover, audioUrl: "", videoUrl: `/api/videos/stream/${encodeURIComponent(videoId)}`, videoFileId: videoId, fileSize: video.fileSize, playNonce: Date.now() } as any);
   };
   const handlePaidDownloadClick = async () => {
     if (!videoId || isCheckingDownload || skipPayWall) return;

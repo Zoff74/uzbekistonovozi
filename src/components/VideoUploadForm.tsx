@@ -1,12 +1,12 @@
 "use client";
-
+//src\components\VideoUploadForm.tsx
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createVideoAction } from "@/actions/videoActions";
 
-interface VideoUploadFormProps { authorId: string; defaultSinger?: string; onSuccess?: (videoId?: string) => void; }
+interface VideoUploadFormProps { authorId: string; defaultSinger?: string; onSuccess?: (videoId?: string) => void; config?: { defaultDownloadPrice?: number; initialPaymentAmount?: number; cardNumber?: string; cardHolder?: string }; }
 
-export default function VideoUploadForm({ authorId, defaultSinger = "", onSuccess }: VideoUploadFormProps) {
+export default function VideoUploadForm({ authorId, defaultSinger = "", onSuccess, config }: VideoUploadFormProps) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -15,7 +15,7 @@ export default function VideoUploadForm({ authorId, defaultSinger = "", onSucces
   const [singer, setSinger] = useState<string>(defaultSinger);
   const [genre, setGenre] = useState<string>("Clip");
   const [duration, setDuration] = useState<string>("");
-  const defaultDownloadPrice = Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 10000);
+  const defaultDownloadPrice = config?.defaultDownloadPrice ?? Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 0);
   const [downloadPrice, setDownloadPrice] = useState<number>(defaultDownloadPrice);
   const [status, setStatus] = useState<string>("");
   const [progressPercent, setProgressPercent] = useState<number>(0);
@@ -23,9 +23,9 @@ export default function VideoUploadForm({ authorId, defaultSinger = "", onSucces
   const [activeUploadId, setActiveUploadId] = useState<string | null>(null);
   const [needsPayment, setNeedsPayment] = useState<boolean>(false);
 
-  const paymentAmount = process.env.NEXT_PUBLIC_VIDEO_PRICE_INITIAL || process.env.NEXT_PUBLIC_PRICE_INITIAL_FEE || 15000;
-  const cardNumber = process.env.NEXT_PUBLIC_PAYMENT_CARD_NUMBER || "5614 6816 0791 5026";
-  const cardHolder = process.env.NEXT_PUBLIC_PAYMENT_CARD_HOLDER || "ZOFF74 ADMIN";
+  const paymentAmount = config?.initialPaymentAmount ?? (process.env.NEXT_PUBLIC_VIDEO_PRICE_INITIAL || 0);
+  const cardNumber = config?.cardNumber ?? (process.env.NEXT_PUBLIC_PAYMENT_CARD_NUMBER || "");
+  const cardHolder = config?.cardHolder ?? (process.env.NEXT_PUBLIC_PAYMENT_CARD_HOLDER || "");
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   function stopPolling() { if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null; } }

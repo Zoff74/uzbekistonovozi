@@ -1,4 +1,5 @@
 "use client";
+//src\app\qoshiq-ijrochilari\[id]\page.tsx
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -32,10 +33,10 @@ export default function SingerProfilePage() {
       .catch((err) => console.error("Хатолик қўшиқ ижрочиси профилини юклашда:", err))
       .finally(() => setLoading(false));
   }, [singerId]);
-  const currentUserId = String((session?.user as any)?.id || "");
-  const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
-  const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
+  const sessionUser = session?.user as any;
+  const currentUserId = String(sessionUser?.id || "");
+  const isAdmin = sessionUser?.role === "admin" || sessionUser?.isAdmin === true;
+  const hasUnlimitedAccess = isAdmin || sessionUser?.isPrivilegedPoster === true;
   const isOwner = Boolean(currentUserId && singerId && currentUserId === singerId);
   const handlePlayTrack = (track: Track) => {
     if (!track._id || !singer) return;
@@ -61,11 +62,10 @@ export default function SingerProfilePage() {
     setSubmitting(true);
     setStatusMsg("");
     try {
-      const amount = Number(payTrack.downloadPrice) || Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE) || 5000;
-      const res = await fetch("/api/webhooks/media-purchase", {
+      const res = await fetch("/api/purchases/track/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: currentUserId, mediaType: "track", mediaId: payTrack._id, amount, provider, status: "PAID", verifiedByGateway: true, transactionId: `web_${payTrack._id}_${Date.now()}` }),
+        body: JSON.stringify({ trackId: payTrack._id, provider }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) { setStatusMsg(data.error || tr("Тўловни тасдиқлашда хатолик.", "To'lovni tasdiqlashda xatolik.", "Ошибка подтверждения оплаты.", "Payment confirmation failed.")); return; }

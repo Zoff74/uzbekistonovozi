@@ -19,7 +19,7 @@ function resolveVideoDownloadPrice(rawPrice?: number): number {
   return rawPrice !== undefined && Number.isFinite(Number(rawPrice)) && Number(rawPrice) >= 0 ? Math.round(Number(rawPrice)) : fallback;
 }
 function getUnlimitedIds(): string[] {
-  return String(process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((id) => id.trim()).filter(Boolean);
+  return String(process.env.UNLIMITED_USER_IDS || "").split(",").map((id) => id.trim()).filter(Boolean);
 }
 function isUnlimitedUser(userDoc: any, userId: string): boolean {
   if (!userDoc && !userId) return false;

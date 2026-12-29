@@ -1,9 +1,9 @@
 "use client";
-
+//src\components\TrackUploadForm.tsx
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export default function UploadForm() {
+export default function UploadForm({ config }: { config?: { defaultDownloadPrice?: number; initialPaymentAmount?: number; cardNumber?: string; cardHolder?: string } }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -11,15 +11,15 @@ export default function UploadForm() {
   const [title, setTitle] = useState<string>("");
   const [singer, setSinger] = useState<string>("");
   const [genre, setGenre] = useState<string>("Pop");
-  const defaultDownloadPrice = Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE || 5000);
+  const defaultDownloadPrice = config?.defaultDownloadPrice ?? Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE || 0);
   const [downloadPrice, setDownloadPrice] = useState<number>(defaultDownloadPrice);
   const [status, setStatus] = useState<string>("");
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [needsPayment, setNeedsPayment] = useState<boolean>(false);
 
-  const paymentAmount = process.env.NEXT_PUBLIC_TRACK_PRICE_INITIAL || process.env.NEXT_PUBLIC_PRICE_INITIAL_FEE || 10000;
-  const cardNumber = process.env.NEXT_PUBLIC_PAYMENT_CARD_NUMBER || "5614 6816 0791 5026";
-  const cardHolder = process.env.NEXT_PUBLIC_PAYMENT_CARD_HOLDER || "ZOFF74 ADMIN";
+  const paymentAmount = config?.initialPaymentAmount ?? (process.env.NEXT_PUBLIC_TRACK_PRICE_INITIAL || 0);
+  const cardNumber = config?.cardNumber ?? (process.env.NEXT_PUBLIC_PAYMENT_CARD_NUMBER || "");
+  const cardHolder = config?.cardHolder ?? (process.env.NEXT_PUBLIC_PAYMENT_CARD_HOLDER || "");
 
   async function handleUpload(e: React.FormEvent, isPaidOverride = false) {
     e.preventDefault();

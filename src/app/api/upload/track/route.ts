@@ -21,7 +21,7 @@ const MAX_TRACK_BYTES = MAX_TRACK_SIZE_MB * 1024 * 1024;
 function resolveTrackChatId(): string {
   return (
     process.env.TELEGRAM_TRACK_CHAT_ID ||
-    process.env.TELEGRAM_TRACK_CHANNEL_ID ||
+    process.env.TELEGRAM_STORAGE_CHAT_ID ||
     "@uzbekistonovozi_track"
   );
 }
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
     }
 
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
-    const targetChatId = resolveTrackChatId() || process.env.TELEGRAM_STORAGE_CHAT_ID || "";
+    const targetChatId = resolveTrackChatId();
     if (!botToken || !targetChatId) {
       return NextResponse.json(
         { error: "Не настроены параметры Telegram для загрузки треков" },

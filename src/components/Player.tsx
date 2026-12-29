@@ -9,6 +9,7 @@ import { useSession } from "next-auth/react";
 import Discussion from "@/components/Discussion";
 import { revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
 const MemoDiscussion = memo(Discussion);
+const MAX_AUTO_TOKEN_RETRIES = 2;
 function formatDownloadPercent(value: number): string { return `${Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",")}%`; }
 function smoothStepPercent(current: number, target: number, dtSec: number): number {
   const clampedTarget = Math.max(0, Math.min(100, target));
@@ -38,6 +39,8 @@ export default function Player() {
   const countedTrackKeysRef = useRef<Set<string>>(new Set());
   const targetDownloadRef = useRef<number>(0);
   const activeVideoSrcRef = useRef<string>("");
+  const autoRetryCountRef = useRef<number>(0);
+  const lastTrackIdRef = useRef<string>("");
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
@@ -89,16 +92,18 @@ export default function Player() {
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    if (lastTrackIdRef.current !== trackId) { lastTrackIdRef.current = trackId; autoRetryCountRef.current = 0; setChatReady(false); }
     lastTimeUiUpdateRef.current = 0; targetDownloadRef.current = 0;
     setIsMinimizedVideo(false); setStreamError(false); setCurrentTime(0); setDuration(0); setDeviceDownloadPercent(0); setDisplayDownloadPercent(0); setIsReadingFromDevice(false);
     if (activeVideoSrcRef.current) { revokeLocalVideoUrl(activeVideoSrcRef.current); activeVideoSrcRef.current = ""; }
     if (!trackId) { setResolvedVideoSrc(""); setResolvedAudioSrc(""); setIsBuffering(false); setIsAudioLoading(false); setChatReady(true); return () => { active = false; controller.abort(); }; }
     if (hasVideo) {
-      setResolvedAudioSrc(""); setChatReady(false); setIsBuffering(true); setIsAudioLoading(false);
+      setResolvedAudioSrc(""); setIsBuffering(true); setIsAudioLoading(false);
       fetchStreamToken("video", trackId, controller.signal).then((token) => {
         if (!active) return;
         const url = `/api/videos/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`;
         activeVideoSrcRef.current = url; setResolvedVideoSrc(url); setIsBuffering(false);
+        requestAnimationFrame(() => { const el = mediaRef.current as HTMLVideoElement | null; if (el && el.tagName === "VIDEO") el.load(); });
       }).catch((err) => {
         if (!active || controller.signal.aborted) return;
         console.error("Ошибка токена видео:", err); setResolvedVideoSrc(""); setStreamError(true); setIsBuffering(false);
@@ -107,14 +112,16 @@ export default function Player() {
       setResolvedVideoSrc(""); setChatReady(true); setIsBuffering(false); setIsAudioLoading(Boolean(isPlaying));
       fetchStreamToken("track", trackId, controller.signal).then((token) => {
         if (!active) return;
-        setResolvedAudioSrc(`/api/tracks/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`);
+        const url = `/api/tracks/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`;
+        setResolvedAudioSrc(url);
+        requestAnimationFrame(() => { const el = mediaRef.current as HTMLAudioElement | null; if (el && el.tagName === "AUDIO") el.load(); });
       }).catch((err) => {
         if (!active || controller.signal.aborted) return;
         console.error("Ошибка токена трека:", err); setResolvedAudioSrc(currentTrack?.audioUrl || ""); setIsAudioLoading(false);
       });
     }
     return () => { active = false; controller.abort(); };
-  }, [trackId, hasVideo, retryTrigger, currentTrack?.audioUrl]);
+  }, [trackId, hasVideo, retryTrigger, currentTrack?.audioUrl, isPlaying]);
   useEffect(() => { syncAudioState(); }, [syncAudioState, resolvedVideoSrc, resolvedAudioSrc, streamError, retryTrigger]);
   useEffect(() => {
     const media = mediaRef.current;
@@ -137,12 +144,18 @@ export default function Player() {
     } else if (!media.paused) { media.pause(); }
   }, [isPlaying, trackId, hasVideo, streamError, retryTrigger, resolvedVideoSrc, resolvedAudioSrc, chatReady, syncAudioState]);
   const handleWaiting = useCallback(() => { if (!hasVideo) { if (isPlaying) setIsAudioLoading(true); return; } if (!resolvedVideoSrc) setIsBuffering(true); }, [hasVideo, isPlaying, resolvedVideoSrc]);
-  const handlePlaying = useCallback(() => { syncAudioState(); setIsBuffering(false); setIsAudioLoading(false); emitPlaybackStartedOnce(); }, [syncAudioState, emitPlaybackStartedOnce]);
-  const handleCanPlay = useCallback(() => { syncAudioState(); if (!hasVideo && isPlaying && mediaRef.current && mediaRef.current.paused) mediaRef.current.play().catch(() => {}); }, [syncAudioState, hasVideo, isPlaying]);
+  const handlePlaying = useCallback(() => { autoRetryCountRef.current = 0; setStreamError(false); syncAudioState(); setIsBuffering(false); setIsAudioLoading(false); emitPlaybackStartedOnce(); }, [syncAudioState, emitPlaybackStartedOnce]);
+  const handleCanPlay = useCallback(() => { setStreamError(false); setIsBuffering(false); syncAudioState(); if (!hasVideo && isPlaying && mediaRef.current && mediaRef.current.paused) mediaRef.current.play().catch(() => {}); }, [syncAudioState, hasVideo, isPlaying]);
   const handleVideoError = useCallback(() => {
-    setIsBuffering(false); setIsReadingFromDevice(false);
+    setIsReadingFromDevice(false);
     if (activeVideoSrcRef.current) { revokeLocalVideoUrl(activeVideoSrcRef.current); activeVideoSrcRef.current = ""; }
-    setResolvedVideoSrc(""); setStreamError(true);
+    setResolvedVideoSrc("");
+    if (autoRetryCountRef.current < MAX_AUTO_TOKEN_RETRIES) { autoRetryCountRef.current += 1; setStreamError(false); setIsBuffering(true); setRetryTrigger((n) => n + 1); return; }
+    setIsBuffering(false); setStreamError(true);
+  }, []);
+  const handleAudioError = useCallback(() => {
+    if (autoRetryCountRef.current < MAX_AUTO_TOKEN_RETRIES) { autoRetryCountRef.current += 1; setIsAudioLoading(true); setRetryTrigger((n) => n + 1); return; }
+    setIsAudioLoading(false);
   }, []);
   const handleTimeUpdate = useCallback(() => {
     const el = mediaRef.current;
@@ -178,6 +191,7 @@ export default function Player() {
   const volumePercent = isMuted ? 0 : volume * 100;
   const showVideoSurface = hasVideo && !streamError && Boolean(resolvedVideoSrc);
   const waitingForChat = hasVideo && !streamError && showVideoSurface && !chatReady;
+  const waitingForToken = hasVideo && !streamError && !resolvedVideoSrc && isBuffering;
   const formattedDownloadPercent = formatDownloadPercent(displayDownloadPercent);
   const showAudioLoader = !hasVideo && isPlaying && isAudioLoading;
   return (
@@ -205,12 +219,18 @@ export default function Player() {
                 {streamError && (
                   <div className="flex flex-col items-center justify-center gap-3 p-4 text-center z-20">
                     <span className="text-xs sm:text-sm font-semibold text-red-400">{tr("Видеони ўқишда хатолик юз берди", "Videoni o'qishda xatolik yuz berdi", "Ошибка чтения видео", "Error reading video")}</span>
-                    <button onClick={(e) => { e.stopPropagation(); setRetryTrigger((n) => n + 1); }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-bold transition cursor-pointer border-none">
+                    <button onClick={(e) => { e.stopPropagation(); autoRetryCountRef.current = 0; setStreamError(false); setIsBuffering(true); setRetryTrigger((n) => n + 1); }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-bold transition cursor-pointer border-none">
                       <RotateCcw size={14} /><span>{tr("Қайта уриниш", "Qayta urinish", "Повторить", "Retry")}</span>
                     </button>
                   </div>
                 )}
                 <video ref={mediaRef as React.RefObject<HTMLVideoElement>} src={showVideoSurface && mediaSrc ? mediaSrc : undefined} poster={currentTrack?.cover || undefined} preload="auto" playsInline disablePictureInPicture controlsList="nodownload noplaybackrate" onClick={() => { if (!isMinimizedVideo && showVideoSurface && chatReady) togglePlay(); }} onContextMenu={(e) => e.preventDefault()} onTimeUpdate={handleTimeUpdate} onLoadedMetadata={() => { syncAudioState(); if (mediaRef.current) setDuration(mediaRef.current.duration || 0); }} onCanPlay={handleCanPlay} onWaiting={handleWaiting} onPlaying={handlePlaying} onError={handleVideoError} onEnded={() => nextTrack()} className={showVideoSurface ? "w-full h-full object-contain cursor-pointer" : "hidden"} />
+                {waitingForToken && !isReadingFromDevice && (
+                  <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10 pointer-events-none">
+                    <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+                    <span className="text-xs sm:text-sm font-medium text-emerald-300">{tr("Видео оқим янгиланмоқда...", "Video oqim yangilanmoqda...", "Обновление видеопотока...", "Refreshing video stream...")}</span>
+                  </div>
+                )}
                 {isReadingFromDevice && !streamError && (
                   <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center gap-3 p-4 text-center z-10 pointer-events-none">
                     <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
@@ -272,7 +292,7 @@ export default function Player() {
                 <div className="flex items-center gap-2 shrink-0"><button onClick={closePlayer} aria-label={tr("Ёпиш", "Yopish", "Закрыть", "Close")} className="p-2 rounded-xl bg-neutral-800 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 transition cursor-pointer border-none"><X size={18} /></button></div>
               </div>
               <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-                {mediaSrc && (<audio ref={mediaRef as React.RefObject<HTMLAudioElement>} src={mediaSrc} autoPlay={isPlaying} preload="auto" controlsList="nodownload noplaybackrate" onContextMenu={(e) => e.preventDefault()} onLoadStart={() => { if (isPlaying) setIsAudioLoading(true); }} onLoadedMetadata={() => { syncAudioState(); if (mediaRef.current) setDuration(mediaRef.current.duration || 0); }} onCanPlay={handleCanPlay} onWaiting={handleWaiting} onPlaying={handlePlaying} onTimeUpdate={handleTimeUpdate} onEnded={() => nextTrack()} />)}
+                {mediaSrc && (<audio ref={mediaRef as React.RefObject<HTMLAudioElement>} src={mediaSrc} autoPlay={isPlaying} preload="auto" controlsList="nodownload noplaybackrate" onContextMenu={(e) => e.preventDefault()} onLoadStart={() => { if (isPlaying) setIsAudioLoading(true); }} onLoadedMetadata={() => { syncAudioState(); if (mediaRef.current) setDuration(mediaRef.current.duration || 0); }} onCanPlay={handleCanPlay} onWaiting={handleWaiting} onPlaying={handlePlaying} onError={handleAudioError} onTimeUpdate={handleTimeUpdate} onEnded={() => nextTrack()} />)}
                 {currentTrack?.cover ? (<img src={currentTrack.cover} alt={currentTrack.title} className="w-full h-full object-cover pointer-events-none" draggable={false} />) : (<div className="w-full h-full flex items-center justify-center bg-neutral-900"><Music size={64} className="text-emerald-400" /></div>)}
                 {showAudioLoader && (
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center z-10 pointer-events-none">

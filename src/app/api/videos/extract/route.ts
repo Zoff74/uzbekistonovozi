@@ -13,30 +13,38 @@ export async function GET(req: NextRequest) {
     }
 
     try {
-        let messageId = "";
-        let channelUsername = process.env.TELEGRAM_VIDEO_CHANNEL_ID || "uzbekistonovozi_video";
+        const cleanedParam = rawParam.trim().split("?")[0].replace(/\/+$/, "");
+        if (!cleanedParam || cleanedParam === "undefined" || cleanedParam === "null") {
+            return NextResponse.json({ error: "Invalid fileId or URL" }, { status: 400 });
+        }
 
-        if (rawParam.includes("t.me/")) {
-            const match = rawParam.match(/\/([^\/]+)\/(\d+)$/);
+        let messageId = "";
+        let channelUsername = process.env.TELEGRAM_VIDEO_CHAT_ID || "@uzbekistonovozi_video";
+
+        if (cleanedParam.includes("t.me/")) {
+            const match = cleanedParam.match(/\/([^\/]+)\/(\d+)$/);
             if (match) {
                 channelUsername = match[1];
                 messageId = match[2];
             }
         } else {
-            messageId = rawParam.trim();
+            messageId = cleanedParam;
+        }
+
+        if (!messageId) {
+            return NextResponse.json({ error: "Could not extract message ID" }, { status: 400 });
         }
 
         const cleanChannelName = channelUsername.replace("@", "");
         const directPostUrl = `https://t.me/${cleanChannelName}/${messageId}`;
 
-        return NextResponse.json({ 
-            success: true, 
-            videoUrl: `/api/videos/stream/${messageId}`, 
+        return NextResponse.json({
+            success: true,
+            videoUrl: `/api/videos/stream/${encodeURIComponent(messageId)}`,
             fileId: messageId,
             messageId: messageId,
             directUrl: directPostUrl
         });
-
     } catch (error: any) {
         console.error("🔥 [EXTRACT CRITICAL ERROR]:", error);
         return NextResponse.json({ error: error.message || "Internal server error" }, { status: 500 });

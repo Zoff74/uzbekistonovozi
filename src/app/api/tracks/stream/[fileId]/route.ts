@@ -50,7 +50,10 @@ function wrapBodyWithSlotRelease(body: ReadableStream<Uint8Array> | null, slot: 
           controller.close();
           return;
         }
-        if (value) controller.enqueue(value);
+        if (value) {
+          slot.touch();
+          controller.enqueue(value);
+        }
       } catch (err) {
         slot.release();
         controller.error(err);
@@ -121,7 +124,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (isPartial && contentRange) responseHeaders.set("Content-Range", contentRange);
     const activeSlot = slotToRelease;
     slotToRelease = null;
-    return new NextResponse(wrapBodyWithSlotRelease(telegramRes.body, activeSlot), { status: isPartial ? 206 : 200, headers: responseHeaders });
+    const wrappedBody = wrapBodyWithSlotRelease(telegramRes.body, activeSlot);
+    if (wrappedBody && request.signal) {
+      request.signal.addEventListener("abort", () => { activeSlot.release(); }, { once: true });
+    }
+    return new NextResponse(wrappedBody, { status: isPartial ? 206 : 200, headers: responseHeaders });
   } catch (error: any) {
     slotToRelease?.release();
     console.error("Ошибка стриминга аудио:", error?.message || error);

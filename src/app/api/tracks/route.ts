@@ -16,15 +16,13 @@ function resolveTrackChatId(explicitChatId?: string | null): string {
   return (
     (explicitChatId && String(explicitChatId).trim()) ||
     process.env.TELEGRAM_TRACK_CHAT_ID ||
-    process.env.TELEGRAM_TRACK_CHANNEL_ID ||
-    process.env.TELEGRAM_CHANNEL_ID ||
     process.env.TELEGRAM_STORAGE_CHAT_ID ||
     "@uzbekistonovozi_track"
   );
 }
 
 function getUnlimitedIds(): Set<string> {
-  const raw = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+  const raw = process.env.UNLIMITED_USER_IDS || "";
   return new Set(
     raw
       .split(",")

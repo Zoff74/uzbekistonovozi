@@ -22,9 +22,10 @@ function hasUnlimitedPrivileges(sessionUser: any): boolean {
     if (!sessionUser) return false;
     const isAdmin = sessionUser.role === "admin" || sessionUser.isAdmin === true;
     if (isAdmin) return true;
+    if (sessionUser.isPrivilegedPoster === true) return true;
     const userId = String(sessionUser.id || "");
     if (!userId) return false;
-    const rawIds = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+    const rawIds = process.env.UNLIMITED_USER_IDS || "";
     const unlimitedSet = new Set(
         rawIds
             .split(",")

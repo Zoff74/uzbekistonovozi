@@ -82,6 +82,13 @@
 │   │   │   │   ├── [id]
 │   │   │   │   │   └── route.ts
 │   │   │   │   └── route.ts
+│   │   │   ├── purchases
+│   │   │   │   ├── track
+│   │   │   │   │   └── confirm
+│   │   │   │   │       └── route.ts
+│   │   │   │   └── video
+│   │   │   │       └── confirm
+│   │   │   │           └── route.ts
 │   │   │   ├── qoshiq-ijrochilari
 │   │   │   │   └── [id]
 │   │   │   │       └── route.ts
@@ -189,12 +196,14 @@
 │   │   └── PlayerContext.tsx
 │   ├── lib
 │   │   ├── adminCheck.ts
+│   │   ├── envConfig.ts
 │   │   ├── gridfs.ts
 │   │   ├── imagekit.ts
 │   │   ├── mongoose.ts
 │   │   ├── placementTariffs.ts
 │   │   ├── slugify.ts
 │   │   ├── streamConcurrency.ts
+│   │   ├── streamToken.ts
 │   │   └── utils.ts
 │   ├── models
 │   │   ├── Category.ts
@@ -231,4 +240,5 @@
 ├── postcss.config.mjs
 ├── tailwind.config.ts
 ├── tsconfig.json
+├── tsconfig.tsbuildinfo
 └── ЗАПУСК ПРОВЕРКИ конвертации.txt

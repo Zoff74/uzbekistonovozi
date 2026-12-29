@@ -94,13 +94,10 @@ export default function MusicianProfilePage() {
     };
   }, [id]);
 
-  const currentUserId = String((session?.user as any)?.id || "");
-  const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
-  const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
+  const sessionUser = session?.user as any;
+  const currentUserId = String(sessionUser?.id || "");
+  const isAdmin = sessionUser?.role === "admin" || sessionUser?.isAdmin === true;
+  const hasUnlimitedAccess = isAdmin || sessionUser?.isPrivilegedPoster === true;
   const isOwner = Boolean(currentUserId && id && currentUserId === id);
 
   if (loading) {

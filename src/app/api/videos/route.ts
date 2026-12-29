@@ -20,7 +20,7 @@ function escapeRegex(val: string): string {
 }
 
 function getUnlimitedIds(): Set<string> {
-  const raw = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+  const raw = process.env.UNLIMITED_USER_IDS || "";
   return new Set(
     raw
       .split(",")
@@ -226,7 +226,6 @@ export async function POST(req: NextRequest) {
       expiresAt.setTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
       isPaidActive = true;
     } else {
-      // 24 часа на проверку публикации и оплату по тарифу
       expiresAt.setTime(Date.now() + 24 * 60 * 60 * 1000);
       isPaidActive = false;
     }

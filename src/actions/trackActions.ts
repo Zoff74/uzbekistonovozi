@@ -13,7 +13,7 @@ const MediaPurchaseModel = mongoose.models.MediaPurchase;
 interface CreateTrackInput { title: string; singer: string; genre: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; isPaid?: boolean; audioUrl: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover: string; coverFileId?: string; authorId: string; }
 interface UpdateTrackInput { trackId: string; title?: string; singer?: string; genre?: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; audioUrl?: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover?: string; coverFileId?: string; }
 function resolveTrackChatId(explicitChatId?: string): string {
-  return explicitChatId || process.env.TELEGRAM_TRACK_CHAT_ID || process.env.TELEGRAM_TRACK_CHANNEL_ID || process.env.TELEGRAM_CHANNEL_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || "@uzbekistonovozi_track";
+  return explicitChatId || process.env.TELEGRAM_TRACK_CHAT_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || "@uzbekistonovozi_track";
 }
 function resolveDownloadPrice(rawPrice?: number): number {
   const envVal = Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE || 5000);
@@ -21,7 +21,7 @@ function resolveDownloadPrice(rawPrice?: number): number {
   return rawPrice !== undefined && Number.isFinite(Number(rawPrice)) && Number(rawPrice) >= 0 ? Math.round(Number(rawPrice)) : defaultPrice;
 }
 function getUnlimitedIds(): string[] {
-  return String(process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((id) => id.trim()).filter(Boolean);
+  return String(process.env.UNLIMITED_USER_IDS || "").split(",").map((id) => id.trim()).filter(Boolean);
 }
 function isUnlimitedUser(userDoc: any, userId: string): boolean {
   if (!userDoc && !userId) return false;

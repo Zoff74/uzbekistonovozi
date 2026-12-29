@@ -174,9 +174,9 @@ export default function DashboardPage() {
 
   if (status === "loading" || loading) return <div className="min-h-screen bg-neutral-950 text-white flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-amber-400" /></div>;
 
-  const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
-  const unlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const hasUnlimited = isAdmin || (userId !== "" && unlimitedIds.includes(userId));
+  const sessionUser = session?.user as any;
+  const isAdmin = sessionUser?.role === "admin" || sessionUser?.isAdmin === true;
+  const hasUnlimited = isAdmin || sessionUser?.isPrivilegedPoster === true;
   const nowMs = Date.now();
   const allItems = [...tracks, ...videos];
   const overdueCount = hasUnlimited ? 0 : allItems.filter((item) => isOverdue(item, nowMs)).length;

@@ -80,8 +80,7 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const downloadPrice = Number(track.downloadPrice || track.price || defaultDownloadPrice);
   const currentUserId = String((session?.user as any)?.id || "");
   const isAdmin = (session?.user as any)?.role === "admin" || (session?.user as any)?.isAdmin === true;
-  const publicUnlimitedIds = String(process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const hasUnlimitedAccess = isAdmin || (currentUserId !== "" && publicUnlimitedIds.includes(currentUserId));
+  const hasUnlimitedAccess = Boolean(isAdmin || (session?.user as any)?.isPrivilegedPoster);
   const getNormalizedId = (field: any) => !field ? "" : typeof field === "string" ? field : typeof field === "object" ? field._id?.toString() || field.toString() || "" : String(field);
   const authorField = getNormalizedId(track.authorId) || getNormalizedId(track.author) || getNormalizedId(track.userId);
   const isOwner = Boolean(isOwnerProp || (currentUserId && authorField && authorField === currentUserId));
@@ -111,7 +110,7 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   };
   const handlePlayClick = () => {
     if (!trackId) { alert(tr("Трек ID топилмади", "Trek ID topilmadi", "ID трека не найден", "Track ID not found")); return; }
-    playTrack({ id: trackId, _id: trackId, title: track.title, singer: track.singer, cover: track.cover, audioUrl: track.audioUrl || track.fileUrl || `/api/tracks/stream/${encodeURIComponent(trackId)}`, videoUrl: "", fileSize: track.fileSize });
+    playTrack({ id: trackId, _id: trackId, title: track.title, singer: track.singer, cover: track.cover, audioUrl: track.audioUrl || track.fileUrl || `/api/tracks/stream/${encodeURIComponent(trackId)}`, videoUrl: "", fileSize: track.fileSize, playNonce: Date.now() } as any);
   };
   const handlePaidDownloadClick = async () => {
     if (!trackId || isCheckingDownload || skipPayWall) return;

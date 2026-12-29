@@ -1,3 +1,4 @@
+//src\app\api\videos\stream\[fileId]\route.ts
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 600;
@@ -138,7 +139,10 @@ function wrapNodeReadStreamWithSlot(nodeStream: fs.ReadStream, slot: StreamSlotR
           controller.close();
           return;
         }
-        if (value) controller.enqueue(value);
+        if (value) {
+          slot.touch();
+          controller.enqueue(value);
+        }
       } catch (err) {
         slot.release();
         controller.error(err);
@@ -185,7 +189,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         if (rangeHeader) headers["Content-Range"] = `bytes ${start}-${end}/${cachedStat.size}`;
         const activeSlot = slotToRelease;
         slotToRelease = null;
-        return new NextResponse(wrapNodeReadStreamWithSlot(nodeStream, activeSlot), { status: rangeHeader ? 206 : 200, headers });
+        const wrapped = wrapNodeReadStreamWithSlot(nodeStream, activeSlot);
+        if (request.signal) {
+          request.signal.addEventListener("abort", () => {
+            activeSlot.release();
+            try { nodeStream.destroy(); } catch {}
+          }, { once: true });
+        }
+        return new NextResponse(wrapped, { status: rangeHeader ? 206 : 200, headers });
       }
     } catch {}
 
@@ -272,6 +283,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     };
 
     const finalizeBgCache = async (completedFullFile: boolean) => {
+      prefetched.clear();
       activeSlot.release();
       if (bgWriteStream && !bgWriteStream.destroyed) bgWriteStream.end();
       if (isFullSequentialFromZero && !bgWriteFailed && completedFullFile) {
@@ -308,6 +320,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             }
             if (buffer.length > bytesRemaining) buffer = buffer.subarray(0, bytesRemaining);
             bytesRemaining -= buffer.length;
+            activeSlot.touch();
             controller.enqueue(new Uint8Array(buffer));
             return;
           }
@@ -327,6 +340,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
       cancel() { isStreamClosed = true; void finalizeBgCache(false); },
     });
+
+    if (request.signal) {
+      request.signal.addEventListener("abort", () => {
+        isStreamClosed = true;
+        void finalizeBgCache(false);
+      }, { once: true });
+    }
 
     const headers: Record<string, string> = { "Content-Type": mimeType, "Content-Disposition": "inline", "Accept-Ranges": "bytes", "Content-Length": String(chunkSizeToFetch), "X-Total-Size": String(totalFileSize), "X-Cache": "MISS-BG", "Cache-Control": "no-store" };
     if (rangeHeader) headers["Content-Range"] = `bytes ${start}-${end}/${totalFileSize}`;

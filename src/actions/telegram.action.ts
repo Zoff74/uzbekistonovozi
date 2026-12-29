@@ -9,8 +9,8 @@ import { dbConnect } from '@/lib/mongoose';
 import { nanoid } from 'nanoid';
 import { createReadStream } from 'fs';
 import fs from 'fs/promises';
-const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || 'UzbekistonOvoziBot';
-const ADMIN_CHAT_ID = process.env.TELEGRAM_ADMIN_CHAT_ID;
+const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || 'ToyHarakatiVaHarajatiBot';
+const ADMIN_CHAT_ID = process.env.ADMIN_TELEGRAM_CHAT_ID;
 function getBotInstance() {
   const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
   if (!BOT_TOKEN) return null;
@@ -18,10 +18,7 @@ function getBotInstance() {
   return (global as any).tgBotInstance;
 }
 function getMailingBotInstance() {
-  const MAILING_TOKEN = process.env.TELEGRAM_BOT_TOKEN_FOR_HANDLER || process.env.TELEGRAM_BOT_TOKEN;
-  if (!MAILING_TOKEN) return null;
-  if (!(global as any).tgMailingBotInstance) (global as any).tgMailingBotInstance = new Telegraf(MAILING_TOKEN);
-  return (global as any).tgMailingBotInstance;
+  return getBotInstance();
 }
 export async function sendTelegramNotification(recipientChatId: string, message: string, parseMode: ParseMode = 'HTML', replyMarkup?: TelegramInlineKeyboardMarkup, isMailing: boolean = false): Promise<boolean> {
   const bot = isMailing ? getMailingBotInstance() : getBotInstance();

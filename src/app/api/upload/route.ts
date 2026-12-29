@@ -668,7 +668,7 @@ export async function POST(request: NextRequest) {
       await fs.unlink(inputPath).catch(() => {});
       return NextResponse.json({ error: `Файл слишком большой (${(actualStat.size / 1024 / 1024).toFixed(1)} МБ). Максимум для Telegram: ${MAX_VIDEO_SIZE_MB} МБ (2 ГБ)` }, { status: 413 });
     }
-    const videoChatId = process.env.TELEGRAM_VIDEO_CHAT_ID || process.env.TELEGRAM_VIDEO_CHANNEL_ID || "@uzbekistonovozi_video";
+    const videoChatId = process.env.TELEGRAM_VIDEO_CHAT_ID || "@uzbekistonovozi_video";
     if (uploadType === "video") {
       const coverBuffer = coverFile ? Buffer.from(await coverFile.arrayBuffer()) : null;
       const isDirectMp4 = path.extname(originalName).toLowerCase() === ".mp4";

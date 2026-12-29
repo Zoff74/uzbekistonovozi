@@ -1,5 +1,6 @@
 export interface StreamSlotRelease {
   release: () => void;
+  touch: () => void;
 }
 
 export type StreamAcquireResult =
@@ -17,7 +18,8 @@ if (!g.__uzovStreamConcurrencyMap) {
 }
 
 const MAX_CONCURRENT_STREAMS = 2;
-const SLOT_TTL_MS = 60_000;
+// Таймаут простоя (если чанки перестали идти), а не жёсткий лимит длительности просмотра
+const IDLE_SLOT_TIMEOUT_MS = 3 * 60_000;
 
 function getClientIp(headers: Headers): string {
   const xff = headers.get("x-forwarded-for");
@@ -34,10 +36,9 @@ export function isProbeRangeHeader(rangeHeader: string | null): boolean {
   return normalized === "bytes=0-0" || normalized === "bytes=0-1";
 }
 
-function cleanupStaleEntries(map: Map<string, ActiveSlotEntry>, now: number): void {
-  if (map.size < 200) return;
+function cleanupIdleEntries(map: Map<string, ActiveSlotEntry>, now: number): void {
   for (const [key, entry] of map.entries()) {
-    if (now - entry.updatedAt > SLOT_TTL_MS) {
+    if (now - entry.updatedAt > IDLE_SLOT_TIMEOUT_MS) {
       map.delete(key);
     }
   }
@@ -52,19 +53,21 @@ export function acquireStreamSlot(
   if (isProbeRangeHeader(rangeHeader)) {
     return {
       allowed: true,
-      slot: { release: () => {} },
+      slot: { release: () => {}, touch: () => {} },
     };
   }
 
   const map: Map<string, ActiveSlotEntry> = g.__uzovStreamConcurrencyMap;
   const now = Date.now();
-  cleanupStaleEntries(map, now);
+  if (map.size >= 50) {
+    cleanupIdleEntries(map, now);
+  }
 
   const ip = getClientIp(headers);
   const key = `${kind}:${fileId}:${ip}`;
   const existing = map.get(key);
 
-  if (existing && now - existing.updatedAt > SLOT_TTL_MS) {
+  if (existing && now - existing.updatedAt > IDLE_SLOT_TIMEOUT_MS) {
     map.delete(key);
   }
 
@@ -81,9 +84,15 @@ export function acquireStreamSlot(
   });
 
   let released = false;
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
   const release = () => {
     if (released) return;
     released = true;
+    if (safetyTimer) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
     const latest = map.get(key);
     if (!latest) return;
     if (latest.count <= 1) {
@@ -96,5 +105,25 @@ export function acquireStreamSlot(
     }
   };
 
-  return { allowed: true, slot: { release } };
+  const armSafetyTimer = () => {
+    if (released) return;
+    if (safetyTimer) clearTimeout(safetyTimer);
+    safetyTimer = setTimeout(release, IDLE_SLOT_TIMEOUT_MS);
+    if (typeof (safetyTimer as any).unref === "function") {
+      (safetyTimer as any).unref();
+    }
+  };
+
+  const touch = () => {
+    if (released) return;
+    const latest = map.get(key);
+    if (latest) {
+      latest.updatedAt = Date.now();
+    }
+    armSafetyTimer();
+  };
+
+  armSafetyTimer();
+
+  return { allowed: true, slot: { release, touch } };
 }

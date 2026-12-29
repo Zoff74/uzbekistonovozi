@@ -13,9 +13,10 @@ function hasUnlimitedPrivileges(sessionUser: any): boolean {
     if (!sessionUser) return false;
     const isAdmin = sessionUser.isAdmin === true || sessionUser.role === "admin";
     if (isAdmin) return true;
+    if (sessionUser.isPrivilegedPoster === true) return true;
     const userId = String(sessionUser.id || "");
     if (!userId) return false;
-    const rawIds = process.env.UNLIMITED_USER_IDS || process.env.NEXT_PUBLIC_UNLIMITED_USER_IDS || "";
+    const rawIds = process.env.UNLIMITED_USER_IDS || "";
     const unlimitedSet = new Set(
         rawIds
             .split(",")
@@ -111,7 +112,11 @@ export async function DELETE(
         // ---------------------------------------------------------
         const botToken = process.env.TELEGRAM_BOT_TOKEN;
         const messageId = track.telegramMessageId || track.messageId;
-        const chatId = track.telegramChatId || track.chatId || process.env.TELEGRAM_CHANNEL_ID;
+        const chatId =
+            track.telegramChatId ||
+            track.chatId ||
+            process.env.TELEGRAM_TRACK_CHAT_ID ||
+            process.env.TELEGRAM_STORAGE_CHAT_ID;
 
         if (botToken && messageId && chatId) {
             try {

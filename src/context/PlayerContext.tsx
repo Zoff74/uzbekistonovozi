@@ -11,6 +11,7 @@ videoUrl?: string;
 videoFileId?: string;
 fileSize?: number;
 cover?: string;
+playNonce?: number;
 }
 interface PlayerContextType {
 currentTrack: Track | null;
@@ -30,6 +31,7 @@ return String(t._id || t.id || t.audioUrl || t.videoUrl || t.videoFileId || "");
 }
 function isSameMediaTrack(a: Track | null, b: Track): boolean {
 if (!a) return false;
+if (b.playNonce !== undefined && a.playNonce !== b.playNonce) return false;
 return getTrackKey(a) === getTrackKey(b) && a.audioUrl === b.audioUrl && a.videoUrl === b.videoUrl && a.videoFileId === b.videoFileId;
 }
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
