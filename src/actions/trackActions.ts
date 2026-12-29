@@ -1,17 +1,18 @@
 "use server";
 import mongoose, { Types } from "mongoose";
 import { dbConnect } from "@/lib/mongoose";
-import { Track } from "@/models/Track";
+import { Track, type MediaAccessMode } from "@/models/Track";
 import User from "@/models/User";
 import { revalidatePath } from "next/cache";
 import ImageKit from "@imagekit/nodejs";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
+import { normalizePreviewPercent } from "@/lib/mediaPreview";
 const imagekit = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY || "dummy_key" });
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MediaPurchaseModel = mongoose.models.MediaPurchase;
-interface CreateTrackInput { title: string; singer: string; genre: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; isPaid?: boolean; audioUrl: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover: string; coverFileId?: string; authorId: string; }
-interface UpdateTrackInput { trackId: string; title?: string; singer?: string; genre?: string; contentType?: "music" | "song"; downloadPrice?: number; paymentId?: string; audioUrl?: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover?: string; coverFileId?: string; }
+interface CreateTrackInput { title: string; singer: string; genre: string; contentType?: "music" | "song"; durationSec?: number; accessMode?: MediaAccessMode; previewPercent?: number; previewFileId?: string | null; previewMessageId?: number; downloadPrice?: number; paymentId?: string; isPaid?: boolean; audioUrl: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover: string; coverFileId?: string; authorId: string; }
+interface UpdateTrackInput { trackId: string; title?: string; singer?: string; genre?: string; contentType?: "music" | "song"; durationSec?: number; accessMode?: MediaAccessMode; previewPercent?: number; previewFileId?: string | null; previewMessageId?: number; downloadPrice?: number; paymentId?: string; audioUrl?: string; audioFileId?: string; telegramMessageId?: number; telegramChatId?: string; cover?: string; coverFileId?: string; }
 function resolveTrackChatId(explicitChatId?: string): string {
   return explicitChatId || process.env.TELEGRAM_TRACK_CHAT_ID || process.env.TELEGRAM_STORAGE_CHAT_ID || "@uzbekistonovozi_track";
 }
@@ -39,8 +40,11 @@ export async function createTrackAction(data: CreateTrackInput) {
     const paidFlag = Boolean(unlimited || data.isPaid || data.paymentId);
     const expiresAt = paidFlag ? new Date(Date.now() + (unlimited ? 365 : 30) * DAY_MS) : null;
     const fixedAudioUrl = data.audioUrl.includes("/api/videos/stream/") ? data.audioUrl.replace("/api/videos/stream/", "/api/tracks/stream/") : data.audioUrl;
+    const accessMode: MediaAccessMode = data.accessMode === "paid_download" ? "paid_download" : "promo";
+    const previewPercent = normalizePreviewPercent(data.previewPercent);
     const newTrack = new Track({
       title: data.title, singer: data.singer || "Номаълум ижрочи", genre: data.genre || "Pop", contentType: data.contentType || "song",
+      durationSec: Number(data.durationSec) || 0, accessMode, previewPercent, previewFileId: accessMode === "paid_download" ? (data.previewFileId || null) : null, previewMessageId: accessMode === "paid_download" ? data.previewMessageId : undefined,
       downloadPrice: resolveDownloadPrice(data.downloadPrice), paymentId: data.paymentId || undefined, audioUrl: fixedAudioUrl,
       audioFileId: data.audioFileId || "", telegramMessageId: data.telegramMessageId || undefined, telegramChatId: resolveTrackChatId(data.telegramChatId),
       cover: data.cover || "/default-cover.webp", coverFileId: data.coverFileId || "", authorId: data.authorId,
@@ -74,6 +78,12 @@ export async function updateTrackAction(data: UpdateTrackInput) {
     if (data.singer !== undefined) updateFields.singer = data.singer;
     if (data.genre !== undefined) updateFields.genre = data.genre;
     if (data.contentType !== undefined) updateFields.contentType = data.contentType;
+    if (data.durationSec !== undefined) updateFields.durationSec = Math.max(0, Math.round(Number(data.durationSec) || 0));
+    if (data.accessMode !== undefined) updateFields.accessMode = data.accessMode === "paid_download" ? "paid_download" : "promo";
+    if (data.previewPercent !== undefined) updateFields.previewPercent = normalizePreviewPercent(data.previewPercent);
+    if (updateFields.accessMode === "promo") { updateFields.previewFileId = null; updateFields.previewMessageId = undefined; }
+    else if (data.previewFileId !== undefined) { updateFields.previewFileId = data.previewFileId; if (data.previewMessageId !== undefined) updateFields.previewMessageId = data.previewMessageId; }
+    else if (updateFields.previewPercent !== undefined && updateFields.previewPercent !== track.previewPercent) { updateFields.previewFileId = null; updateFields.previewMessageId = undefined; }
     if (data.downloadPrice !== undefined) updateFields.downloadPrice = resolveDownloadPrice(data.downloadPrice);
     if (data.paymentId !== undefined) updateFields.paymentId = data.paymentId;
     if (fixedAudioUrl !== undefined) updateFields.audioUrl = fixedAudioUrl;
@@ -96,12 +106,15 @@ export async function updateTrackAction(data: UpdateTrackInput) {
 export async function checkTrackDownloadAccessAction(trackId: string): Promise<{ allowed: boolean; reason?: "UNAUTHORIZED" | "NOT_FOUND" | "PAYMENT_REQUIRED" }> {
   try {
     if (!trackId || !Types.ObjectId.isValid(trackId)) return { allowed: false, reason: "NOT_FOUND" };
+    await dbConnect();
+    const track: any = await (Track as any).findById(trackId).lean();
+    if (!track) return { allowed: false, reason: "NOT_FOUND" };
+    if ((track.accessMode || "promo") === "promo") return { allowed: true };
     const session = await getServerSession(authOptions);
     const userId = String((session?.user as any)?.id || (session?.user as any)?._id || "");
     if (!userId) return { allowed: false, reason: "UNAUTHORIZED" };
-    await dbConnect();
-    const [user, track] = await Promise.all([(User as any).findById(userId).lean(), (Track as any).findById(trackId).lean()]);
-    if (!user || !track) return { allowed: false, reason: "NOT_FOUND" };
+    const user: any = await (User as any).findById(userId).lean();
+    if (!user) return { allowed: false, reason: "NOT_FOUND" };
     const authorId = String(track.authorId?._id || track.authorId || track.userId || "");
     const authorUser = authorId ? (authorId === userId ? user : await (User as any).findById(authorId).lean().catch(() => null)) : null;
     if (isUnlimitedUser(user, userId) || isUnlimitedUser(authorUser, authorId) || (authorId && authorId === userId)) return { allowed: true };

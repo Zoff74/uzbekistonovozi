@@ -1,9 +1,12 @@
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
 import { dbConnect } from "@/lib/mongoose";
 import { Track } from "@/models/Track";
-import { Types } from "mongoose";
+import User from "@/models/User";
+import mongoose, { Types } from "mongoose";
 import { acquireStreamSlot, StreamSlotRelease } from "@/lib/streamConcurrency";
 import { isStreamTokenEnforced, verifyStreamToken } from "@/lib/streamToken";
 
@@ -36,33 +39,17 @@ function shouldCountTrackPlay(request: NextRequest, rangeHeader: string | null, 
 }
 
 function wrapBodyWithSlotRelease(body: ReadableStream<Uint8Array> | null, slot: StreamSlotRelease): ReadableStream<Uint8Array> | null {
-  if (!body) {
-    slot.release();
-    return null;
-  }
+  if (!body) { slot.release(); return null; }
   const reader = body.getReader();
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
-        if (done) {
-          slot.release();
-          controller.close();
-          return;
-        }
-        if (value) {
-          slot.touch();
-          controller.enqueue(value);
-        }
-      } catch (err) {
-        slot.release();
-        controller.error(err);
-      }
+        if (done) { slot.release(); controller.close(); return; }
+        if (value) { slot.touch(); controller.enqueue(value); }
+      } catch (err) { slot.release(); controller.error(err); }
     },
-    async cancel(reason) {
-      slot.release();
-      try { await reader.cancel(reason); } catch {}
-    },
+    async cancel(reason) { slot.release(); try { await reader.cancel(reason); } catch {} },
   });
 }
 
@@ -86,7 +73,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     let track = Types.ObjectId.isValid(fileId) ? await (Track as any).findById(fileId).lean() : null;
     if (!track) {
       const safePattern = escapeRegex(fileId);
-      track = await (Track as any).findOne({ $or: [{ audioFileId: fileId }, { audioUrl: { $regex: safePattern } }] }).lean();
+      track = await (Track as any).findOne({ $or: [{ audioFileId: fileId }, { previewFileId: fileId }, { audioUrl: { $regex: safePattern } }] }).lean();
     }
     if (!track) { slotToRelease.release(); return NextResponse.json({ error: "Трек не найден в базе данных" }, { status: 404 }); }
     let targetFileId = "";
@@ -98,6 +85,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       else if (!rawUrl.startsWith("http") && !rawUrl.startsWith("/")) targetFileId = rawUrl;
     }
     if (!targetFileId && fileId.length > 20 && !fileId.includes("/")) targetFileId = fileId;
+    const isPaidMode = (track.accessMode || "promo") === "paid_download";
+    const wantsPreview = request.nextUrl.searchParams.get("preview") === "1" || (track.previewFileId && fileId === track.previewFileId);
+    if (isPaidMode && wantsPreview) {
+      if (!track.previewFileId) { slotToRelease.release(); return NextResponse.json({ error: "Превью недоступно" }, { status: 404 }); }
+      targetFileId = track.previewFileId;
+    } else if (isPaidMode) {
+      const session = await getServerSession(authOptions);
+      const userId = String((session?.user as any)?.id || "");
+      const authorId = String(track.authorId?._id || track.authorId || "");
+      const userDoc: any = userId ? await (User as any).findById(userId).lean().catch(() => null) : null;
+      const unlimitedIds = String(process.env.UNLIMITED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const isAdminOrUnlimited = Boolean(userDoc && (userDoc.role === "admin" || userDoc.isAdmin === true || unlimitedIds.includes(userId)));
+      const MediaPurchaseModel = mongoose.models.MediaPurchase;
+      const hasPurchased = Boolean(userDoc && ((userDoc.purchasedTracks || []).some((p: any) => p?.toString() === String(track._id)) || (MediaPurchaseModel && (await (MediaPurchaseModel as any).findOne({ userId: new Types.ObjectId(userId), mediaType: "track", mediaId: track._id, status: "PAID" }).select("_id").lean()))));
+      if (!userId || (authorId !== userId && !isAdminOrUnlimited && !hasPurchased)) {
+        slotToRelease.release();
+        return NextResponse.json({ error: "Требуется оплата для доступа к оригиналу" }, { status: 403 });
+      }
+    }
     if (!targetFileId || targetFileId.length < 10) { slotToRelease.release(); return NextResponse.json({ error: "Не удалось определить Telegram file_id трека" }, { status: 404 }); }
     const tgRes = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getFile?file_id=${targetFileId}`, { cache: "no-store" });
     const tgData = await tgRes.json();
@@ -109,7 +115,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (rangeHeader && !isWma) fetchHeaders["Range"] = rangeHeader;
     const telegramRes = await fetch(fileDownloadUrl, { headers: fetchHeaders, cache: "no-store" });
     if (!telegramRes.ok && telegramRes.status !== 206) { slotToRelease.release(); return NextResponse.json({ error: "Не удалось получить аудиопоток из Telegram" }, { status: telegramRes.status }); }
-    if (shouldCountTrackPlay(request, rangeHeader, String(track._id))) {
+    if (!wantsPreview && shouldCountTrackPlay(request, rangeHeader, String(track._id))) {
       await (Track as any).updateOne({ _id: track._id }, { $inc: { plays: 1 } }).catch(() => {});
     }
     const responseHeaders = new Headers();

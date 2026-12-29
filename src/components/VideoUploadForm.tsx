@@ -15,6 +15,8 @@ export default function VideoUploadForm({ authorId, defaultSinger = "", onSucces
   const [singer, setSinger] = useState<string>(defaultSinger);
   const [genre, setGenre] = useState<string>("Clip");
   const [duration, setDuration] = useState<string>("");
+  const [accessMode, setAccessMode] = useState<"promo" | "paid_download">("promo");
+  const [previewPercent, setPreviewPercent] = useState<number>(75);
   const defaultDownloadPrice = config?.defaultDownloadPrice ?? Number(process.env.NEXT_PUBLIC_VIDEO_DOWNLOAD_PRICE || 0);
   const [downloadPrice, setDownloadPrice] = useState<number>(defaultDownloadPrice);
   const [status, setStatus] = useState<string>("");
@@ -93,7 +95,7 @@ export default function VideoUploadForm({ authorId, defaultSinger = "", onSucces
       }
 
       setStatus("Сохранение видео в базу данных...");
-      const createRes: any = await (createVideoAction as any)({ title, singer, genre, duration: duration.trim() || "3:45", downloadPrice, cover: coverUrl, coverFileId, authorId, telegramUrl: finalTelegramUrl });
+      const createRes: any = await (createVideoAction as any)({ title, singer, genre, duration: duration.trim() || "3:45", accessMode, previewPercent, downloadPrice: accessMode === "promo" ? 0 : downloadPrice, cover: coverUrl, coverFileId, authorId, telegramUrl: finalTelegramUrl });
       if (!createRes.success) throw new Error(createRes.errorCode || "Ошибка при сохранении видео");
 
       setProgressPercent(100);
@@ -134,11 +136,26 @@ export default function VideoUploadForm({ authorId, defaultSinger = "", onSucces
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Цена скачивания (сум)</label>
-              <input type="number" min={defaultDownloadPrice} step="1000" required disabled={isProcessing} value={downloadPrice} onChange={(e) => setDownloadPrice(Number(e.target.value))} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 font-semibold text-violet-700" />
-              <span className="text-[11px] text-gray-500 mt-0.5 block">Скачивание видео: {defaultDownloadPrice.toLocaleString()} сум (100% автору)</span>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Режим доступа</label>
+              <select disabled={isProcessing} value={accessMode} onChange={(e) => setAccessMode(e.target.value === "paid_download" ? "paid_download" : "promo")} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500">
+                <option value="promo">Для популярности (бесплатно)</option><option value="paid_download">Платное скачивание</option>
+              </select>
             </div>
           </div>
+          {accessMode === "paid_download" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Цена скачивания (сум)</label>
+                <input type="number" min={defaultDownloadPrice} step="1000" required disabled={isProcessing} value={downloadPrice} onChange={(e) => setDownloadPrice(Number(e.target.value))} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 font-semibold text-violet-700" />
+                <span className="text-[11px] text-gray-500 mt-0.5 block">Скачивание видео: {defaultDownloadPrice.toLocaleString()} сум (100% автору)</span>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Превью (%): {previewPercent}%</label>
+                <input type="range" min={50} max={90} step={5} disabled={isProcessing} value={previewPercent} onChange={(e) => setPreviewPercent(Number(e.target.value))} className="w-full accent-violet-600 mt-2" />
+                <span className="text-[11px] text-gray-500 mt-0.5 block">До покупки играет {previewPercent}% видео</span>
+              </div>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Длительность (необязательно)</label>
             <input type="text" disabled={isProcessing} value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="Например, 3:45" className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />

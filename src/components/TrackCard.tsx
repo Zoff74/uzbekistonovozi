@@ -13,6 +13,7 @@ export interface TrackCardProps {
     _id?: string; id?: string; title: string; singer: string; cover?: string; genre?: string;
     plays?: number; views?: number; downloadsCount?: number; status: string; expiresAt: string; createdAt: string;
     isPaidActive?: boolean; isExpired?: boolean; price?: number; downloadPrice?: number;
+    accessMode?: "promo" | "paid_download"; previewPercent?: number; previewFileId?: string | null; previewMessageId?: number;
     authorId?: string | { _id: string; toString(): string }; author?: string | { _id: string; toString(): string }; userId?: string | { _id: string; toString(): string };
     telegramUrl?: string; audioUrl?: string; fileUrl?: string; fileSize?: number;
   };
@@ -73,6 +74,8 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const [showPayModal, setShowPayModal] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const trackId = track._id?.toString() || track.id?.toString() || "";
+  const accessMode = track.accessMode || "promo";
+  const isPaidDownloadMode = accessMode === "paid_download";
   const trackInitial = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_INITIAL || 10000);
   const trackDaily = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_DAILY || 1000);
   const trackMonthly = Number(process.env.NEXT_PUBLIC_TRACK_PRICE_MONTHLY || 25000);
@@ -85,7 +88,7 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   const authorField = getNormalizedId(track.authorId) || getNormalizedId(track.author) || getNormalizedId(track.userId);
   const isOwner = Boolean(isOwnerProp || (currentUserId && authorField && authorField === currentUserId));
   const canManage = isOwner || isAdmin;
-  const skipPayWall = Boolean(isOwnerProp || canManage || hasUnlimitedAccess);
+  const skipPayWall = Boolean(!isPaidDownloadMode || isOwnerProp || canManage || hasUnlimitedAccess);
   useEffect(() => {
     if (!trackId) return;
     setNowMs(Date.now());
@@ -110,12 +113,13 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
   };
   const handlePlayClick = () => {
     if (!trackId) { alert(tr("Трек ID топилмади", "Trek ID topilmadi", "ID трека не найден", "Track ID not found")); return; }
-    playTrack({ id: trackId, _id: trackId, title: track.title, singer: track.singer, cover: track.cover, audioUrl: track.audioUrl || track.fileUrl || `/api/tracks/stream/${encodeURIComponent(trackId)}`, videoUrl: "", fileSize: track.fileSize, playNonce: Date.now() } as any);
+    playTrack({ id: trackId, _id: trackId, title: track.title, singer: track.singer, cover: track.cover, accessMode, previewPercent: track.previewPercent, previewFileId: track.previewFileId, previewMessageId: track.previewMessageId, audioUrl: track.audioUrl || track.fileUrl || `/api/tracks/stream/${encodeURIComponent(trackId)}`, videoUrl: "", fileSize: track.fileSize, playNonce: Date.now() } as any);
   };
-  const handlePaidDownloadClick = async () => {
-    if (!trackId || isCheckingDownload || skipPayWall) return;
+  const handleDownloadClick = async () => {
+    if (!trackId || isCheckingDownload) return;
     setIsCheckingDownload(true);
     try {
+      if (skipPayWall) { await triggerDownloadFile(); return; }
       const check = await checkTrackDownloadAccessAction(trackId);
       if (!check.allowed) { setShowPayModal(true); return; }
       await triggerDownloadFile();
@@ -181,12 +185,10 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
             <span>{tr(`Трек ${displayedViews} (${truthfulViewsAllTime}) марта тингланган`, `Trek ${displayedViews} (${truthfulViewsAllTime}) marta tinglangan`, `Трек прослушан ${displayedViews} (${truthfulViewsAllTime}) раз`, `Track played ${displayedViews} (${truthfulViewsAllTime}) times`)}</span>
             <span className="hidden sm:inline">•</span>
             <span>{tr("Юклаб олинган", "Yuklab olingan", "Скачиваний", "Downloads")}: <strong className="text-white font-semibold">{track.downloadsCount || 0}</strong></span>
-            {!skipPayWall && (
-              <button type="button" onClick={handlePaidDownloadClick} disabled={isCheckingDownload} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold transition cursor-pointer">
-                {isCheckingDownload ? <Loader2 size={13} className="animate-spin" /> : <><Download size={13} /><Lock size={11} /></>}
-                <span>{tr("Юклаб олиш (Тўлов орқали)", "Yuklab olish (To'lov orqali)", "Скачать (Платно)", "Download (Paid)")}</span>
-              </button>
-            )}
+            <button type="button" onClick={handleDownloadClick} disabled={isCheckingDownload} className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${isPaidDownloadMode && !skipPayWall ? "bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300" : "bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300"}`}>
+              {isCheckingDownload ? <Loader2 size={13} className="animate-spin" /> : isPaidDownloadMode && !skipPayWall ? <><Download size={13} /><Lock size={11} /></> : <Download size={13} />}
+              <span>{isPaidDownloadMode && !skipPayWall ? tr("Юклаб олиш (Тўлов орқали)", "Yuklab olish (To'lov orqali)", "Скачать (Платно)", "Download (Paid)") : tr("Юклаб олиш", "Yuklab olish", "Скачать", "Download")}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -225,19 +227,7 @@ export default function TrackCard({ track, onDelete, isOwner: isOwnerProp }: Tra
         <div className="flex items-center justify-end gap-3 pt-3 border-t border-neutral-800/80">
           <div className="relative h-[42px] group flex items-center justify-center cursor-pointer">
             <div className="absolute inset-0 bg-gradient-to-r from-black to-gray-600 rounded-lg z-0 shadow-[0_0_15px_rgba(57,255,20,0.15)] transition-all duration-500 group-hover:shadow-[inset_0_0_20px_rgba(0,0,0,1)]" />
-            <button
-              type="button"
-              onClick={(e) => {
-                if (!hasUnlimitedAccess && !isWithinFirst24Hours) {
-                  e.preventDefault();
-                  alert(tr("Аудиофайлга ўзгартириш киритиш муддати (24 соат) тугаган!", "Audiofaylga o'zgartirish kiritish muddati (24 soat) tugagan!", "Разрешенный срок для внесения изменений (24 часа) истек!", "The time limit (24 hours) for changing has expired!"));
-                  return;
-                }
-                router.push(`/dashboard/tracks/${trackId}/edit`);
-              }}
-              className="relative h-[34px] z-10 flex items-center justify-center gap-1.5 px-3 rounded-md border-[2px] border-transparent bg-clip-border text-[10px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden group-hover:scale-95 group-active:scale-90 bg-black text-[#39FF14] group-hover:text-white whitespace-nowrap cursor-pointer"
-              style={{ borderImageSource: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)", borderImageSlice: 1 }}
-            >
+            <button type="button" onClick={(e) => { if (!hasUnlimitedAccess && !isWithinFirst24Hours) { e.preventDefault(); alert(tr("Аудиофайлга ўзгартириш киритиш муддати (24 соат) тугаган!", "Audiofaylga o'zgartirish kiritish muddati (24 soat) tugagan!", "Разрешенный срок для внесения изменений (24 часа) истек!", "The time limit (24 hours) for changing has expired!")); return; } router.push(`/dashboard/tracks/${trackId}/edit`); }} className="relative h-[34px] z-10 flex items-center justify-center gap-1.5 px-3 rounded-md border-[2px] border-transparent bg-clip-border text-[10px] font-bold uppercase tracking-wider transition-all duration-300 overflow-hidden group-hover:scale-95 group-active:scale-90 bg-black text-[#39FF14] group-hover:text-white whitespace-nowrap cursor-pointer" style={{ borderImageSource: "linear-gradient(to right, #000000, #FFDA09, #39FF14, #FFDA09, #000000)", borderImageSlice: 1 }}>
               <Edit size={12} className="relative z-10 text-[#39FF14] group-hover:text-white transition-colors shrink-0" />
               <span className="relative z-10">{tr("Ўзгартириш", "O'zgartirish", "Изменить", "Edit")}</span>
             </button>

@@ -97,11 +97,11 @@ export const authOptions: NextOptions = {
 
         throw new Error(
           tr(
-            "Бундай инсон Жамоада йўқ. Email ёки пароль нотўғри киритилган. Текшириб, қайтадан ёзинг!",
-            "Bunday inson Jamoada yo'q. Email yoki parol noto'g'ri kiritilgan. Tekshirib, qaytadan yozing!",
-            "Такого пользователя нет в системе. E-mail или пароль введены неверно. Проверьте и введите заново!",
-            "This user does not exist in the system. Incorrect email or password. Please check and try again!"
-          )
+  "Бундай Инсон бизнинг Жамоамизда йўқ.\nEmail ёки пароль нотўғри киритилган.\nТекшириб, қайтадан ёзинг!",
+  "Bunday Inson bizning Jamoamizda yo‘q.\nEmail yoki parol noto‘g‘ri kiritilgan.\nTekshirib, qaytadan yozing!",
+  "Такого человека нет в нашей команде.\nE-mail или пароль введены неверно.\nПроверьте и введите заново!",
+  "This person is not in our team.\nEmail or password is incorrect.\nPlease check and try again!"
+)
         );
       },
     }),

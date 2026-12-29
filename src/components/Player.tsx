@@ -8,6 +8,8 @@ import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Discussion from "@/components/Discussion";
 import { revokeLocalVideoUrl } from "@/utils/videoDeviceCache";
+import { checkTrackDownloadAccessAction } from "@/actions/trackActions";
+import { checkVideoDownloadAccessAction } from "@/actions/videoActions";
 const MemoDiscussion = memo(Discussion);
 const MAX_AUTO_TOKEN_RETRIES = 2;
 function formatDownloadPercent(value: number): string { return `${Math.max(0, Math.min(100, value)).toFixed(4).replace(".", ",")}%`; }
@@ -56,9 +58,13 @@ export default function Player() {
   const [chatReady, setChatReady] = useState<boolean>(false);
   const [resolvedVideoSrc, setResolvedVideoSrc] = useState<string>("");
   const [resolvedAudioSrc, setResolvedAudioSrc] = useState<string>("");
+  const [isPreviewStream, setIsPreviewStream] = useState<boolean>(false);
+  const [accessCheckedKey, setAccessCheckedKey] = useState<string>("");
   const isAuthenticated = status === "authenticated" && Boolean(session?.user);
   const trackId = String(currentTrack?._id || currentTrack?.id || "").trim();
   const hasVideo = Boolean(currentTrack?.videoUrl || (currentTrack as any)?.telegramUrl || (currentTrack as any)?.videoFileId);
+  const accessMode = (currentTrack as any)?.accessMode || "promo";
+  const hasPreviewSource = Boolean((currentTrack as any)?.previewFileId || (currentTrack as any)?.previewMessageId);
   const syncAudioState = useCallback(() => {
     const el = mediaRef.current;
     if (!el) return;
@@ -96,32 +102,53 @@ export default function Player() {
     lastTimeUiUpdateRef.current = 0; targetDownloadRef.current = 0;
     setIsMinimizedVideo(false); setStreamError(false); setCurrentTime(0); setDuration(0); setDeviceDownloadPercent(0); setDisplayDownloadPercent(0); setIsReadingFromDevice(false);
     if (activeVideoSrcRef.current) { revokeLocalVideoUrl(activeVideoSrcRef.current); activeVideoSrcRef.current = ""; }
-    if (!trackId) { setResolvedVideoSrc(""); setResolvedAudioSrc(""); setIsBuffering(false); setIsAudioLoading(false); setChatReady(true); return () => { active = false; controller.abort(); }; }
-    if (hasVideo) {
-      setResolvedAudioSrc(""); setIsBuffering(true); setIsAudioLoading(false);
-      fetchStreamToken("video", trackId, controller.signal).then((token) => {
-        if (!active) return;
-        const url = `/api/videos/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`;
-        activeVideoSrcRef.current = url; setResolvedVideoSrc(url); setIsBuffering(false);
-        requestAnimationFrame(() => { const el = mediaRef.current as HTMLVideoElement | null; if (el && el.tagName === "VIDEO") el.load(); });
-      }).catch((err) => {
-        if (!active || controller.signal.aborted) return;
-        console.error("Ошибка токена видео:", err); setResolvedVideoSrc(""); setStreamError(true); setIsBuffering(false);
-      });
-    } else {
-      setResolvedVideoSrc(""); setChatReady(true); setIsBuffering(false); setIsAudioLoading(Boolean(isPlaying));
-      fetchStreamToken("track", trackId, controller.signal).then((token) => {
-        if (!active) return;
-        const url = `/api/tracks/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}`;
-        setResolvedAudioSrc(url);
-        requestAnimationFrame(() => { const el = mediaRef.current as HTMLAudioElement | null; if (el && el.tagName === "AUDIO") el.load(); });
-      }).catch((err) => {
-        if (!active || controller.signal.aborted) return;
-        console.error("Ошибка токена трека:", err); setResolvedAudioSrc(currentTrack?.audioUrl || ""); setIsAudioLoading(false);
-      });
-    }
+    if (!trackId) { setResolvedVideoSrc(""); setResolvedAudioSrc(""); setIsPreviewStream(false); setAccessCheckedKey(""); setIsBuffering(false); setIsAudioLoading(false); setChatReady(true); return () => { active = false; controller.abort(); }; }
+    const kind: "track" | "video" = hasVideo ? "video" : "track";
+    const checkKey = `${kind}:${trackId}:${accessMode}:${status}:${String((session?.user as any)?.id || "")}`;
+    const resolveAccessAndStream = async () => {
+      let usePreview = false;
+      if (accessMode === "paid_download") {
+        try {
+          const res = hasVideo ? await checkVideoDownloadAccessAction(trackId) : await checkTrackDownloadAccessAction(trackId);
+          usePreview = !res?.allowed;
+        } catch {
+          usePreview = true;
+        }
+      }
+      if (!active || controller.signal.aborted) return;
+      setIsPreviewStream(usePreview);
+      setAccessCheckedKey(checkKey);
+      if (hasVideo) {
+        setResolvedAudioSrc(""); setIsBuffering(true); setIsAudioLoading(false);
+        try {
+          const token = await fetchStreamToken("video", trackId, controller.signal);
+          if (!active) return;
+          const previewQuery = usePreview && hasPreviewSource ? "&preview=1" : "";
+          const url = `/api/videos/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}${previewQuery}`;
+          activeVideoSrcRef.current = url; setResolvedVideoSrc(url); setIsBuffering(false);
+          requestAnimationFrame(() => { const el = mediaRef.current as HTMLVideoElement | null; if (el && el.tagName === "VIDEO") el.load(); });
+        } catch (err) {
+          if (!active || controller.signal.aborted) return;
+          console.error("Ошибка токена видео:", err); setResolvedVideoSrc(""); setStreamError(true); setIsBuffering(false);
+        }
+      } else {
+        setResolvedVideoSrc(""); setChatReady(true); setIsBuffering(false); setIsAudioLoading(Boolean(isPlaying));
+        try {
+          const token = await fetchStreamToken("track", trackId, controller.signal);
+          if (!active) return;
+          const previewQuery = usePreview && hasPreviewSource ? "&preview=1" : "";
+          const url = `/api/tracks/stream/${encodeURIComponent(trackId)}?t=${encodeURIComponent(token)}${previewQuery}`;
+          setResolvedAudioSrc(url);
+          requestAnimationFrame(() => { const el = mediaRef.current as HTMLAudioElement | null; if (el && el.tagName === "AUDIO") el.load(); });
+        } catch (err) {
+          if (!active || controller.signal.aborted) return;
+          console.error("Ошибка токена трека:", err); setResolvedAudioSrc(currentTrack?.audioUrl || ""); setIsAudioLoading(false);
+        }
+      }
+    };
+    void resolveAccessAndStream();
     return () => { active = false; controller.abort(); };
-  }, [trackId, hasVideo, retryTrigger, currentTrack?.audioUrl, isPlaying]);
+  }, [trackId, hasVideo, accessMode, hasPreviewSource, retryTrigger, currentTrack?.audioUrl, isPlaying, status, session]);
   useEffect(() => { syncAudioState(); }, [syncAudioState, resolvedVideoSrc, resolvedAudioSrc, streamError, retryTrigger]);
   useEffect(() => {
     const media = mediaRef.current;
@@ -167,6 +194,8 @@ export default function Player() {
   }, []);
   if (!currentTrack || (!isAuthenticated && pathname === "/")) return null;
   const mediaSrc = hasVideo ? (streamError ? "" : resolvedVideoSrc) : resolvedAudioSrc;
+  const previewPct = Number((currentTrack as any)?.previewPercent || 75);
+  const previewBadge = isPreviewStream && accessCheckedKey ? tr(`Превью ${previewPct}%`, `Preview ${previewPct}%`, `Превью ${previewPct}%`, `Preview ${previewPct}%`) : "";
   const formatTime = (time: number) => {
     if (isNaN(time) || time === 0) return "0:00";
     const minutes = Math.floor(time / 60);
@@ -206,7 +235,7 @@ export default function Player() {
                     {currentTrack?.cover ? <img src={currentTrack.cover} alt={currentTrack.title} className="w-full h-full object-cover pointer-events-none" draggable={false} /> : <Film size={18} />}
                   </div>
                   <div className="truncate">
-                    <h3 className="font-bold text-xs sm:text-sm text-white truncate">{currentTrack.title}</h3>
+                    <div className="flex items-center gap-2 min-w-0"><h3 className="font-bold text-xs sm:text-sm text-white truncate">{currentTrack.title}</h3>{previewBadge && <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-semibold shrink-0">{previewBadge}</span>}</div>
                     <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{currentTrack.singer}</p>
                   </div>
                 </div>
@@ -287,7 +316,7 @@ export default function Player() {
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-800 bg-neutral-950">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 overflow-hidden shrink-0">{currentTrack?.cover ? <img src={currentTrack.cover} alt={currentTrack.title} className="w-full h-full object-cover pointer-events-none" draggable={false} /> : <Music size={18} />}</div>
-                  <div className="truncate"><h3 className="font-bold text-xs sm:text-sm text-white truncate">{currentTrack.title}</h3><p className="text-[11px] sm:text-xs text-neutral-400 truncate">{currentTrack.singer}</p></div>
+                  <div className="truncate"><div className="flex items-center gap-2 min-w-0"><h3 className="font-bold text-xs sm:text-sm text-white truncate">{currentTrack.title}</h3>{previewBadge && <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-semibold shrink-0">{previewBadge}</span>}</div><p className="text-[11px] sm:text-xs text-neutral-400 truncate">{currentTrack.singer}</p></div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0"><button onClick={closePlayer} aria-label={tr("Ёпиш", "Yopish", "Закрыть", "Close")} className="p-2 rounded-xl bg-neutral-800 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 transition cursor-pointer border-none"><X size={18} /></button></div>
               </div>

@@ -7,6 +7,11 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/auth.config";
+import {
+  generateAndUploadPreview,
+  normalizePreviewPercent,
+  probeDurationSec,
+} from "@/lib/mediaPreview";
 import path from "path";
 import os from "os";
 import fs from "fs/promises";
@@ -57,6 +62,10 @@ export async function POST(request: NextRequest) {
     const coverFile = (formData.get("cover") as File | null) || (formData.get("thumbnail") as File | null);
     const captionTitle = String(formData.get("title") || "").trim();
     const captionSinger = String(formData.get("singer") || "").trim();
+    const rawAccessMode = String(formData.get("accessMode") || "promo").trim();
+    const accessMode: "promo" | "paid_download" =
+      rawAccessMode === "paid_download" ? "paid_download" : "promo";
+    const previewPercent = normalizePreviewPercent(Number(formData.get("previewPercent") ?? 75));
 
     if (!file) {
       return NextResponse.json({ error: "Аудиофайл не передан" }, { status: 400 });
@@ -157,6 +166,34 @@ export async function POST(request: NextRequest) {
 
     const fileId: string = String(uploadedFile.file_id);
     const telegramMessageId: number = Number(tgData.result.message_id);
+    const durationSec = await probeDurationSec(tempInputPath);
+
+    let previewFileId: string | null = null;
+    let previewMessageId: number | null = null;
+    let previewDurationSec: number | null = null;
+    let previewWarning: string | undefined;
+
+    if (accessMode === "paid_download") {
+      const previewResult = await generateAndUploadPreview({
+        inputPath: tempInputPath,
+        originalName,
+        previewPercent,
+        kind: "audio",
+        caption: `🎧 Превью (${previewPercent}%): ${displayLabel}`,
+        chatId: targetChatId,
+        botToken,
+        knownDurationSec: durationSec,
+      });
+
+      if (previewResult.success && previewResult.previewFileId) {
+        previewFileId = previewResult.previewFileId;
+        previewMessageId = previewResult.previewMessageId ?? null;
+        previewDurationSec = previewResult.previewDurationSec ?? null;
+      } else {
+        previewWarning = previewResult.error || "Не удалось сгенерировать превью";
+        console.warn("[UPLOAD TRACK PREVIEW WARNING]", previewWarning);
+      }
+    }
 
     return NextResponse.json({
       success: true,
@@ -166,6 +203,13 @@ export async function POST(request: NextRequest) {
       telegramChatId: targetChatId,
       url: `/api/tracks/stream/${fileId}`,
       name: originalName,
+      durationSec,
+      accessMode,
+      previewPercent,
+      previewFileId,
+      previewMessageId,
+      previewDurationSec,
+      previewWarning,
     });
   } catch (error: any) {
     console.error("[UPLOAD TRACK ERROR]", error);

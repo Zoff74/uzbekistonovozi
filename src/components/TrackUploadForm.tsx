@@ -11,6 +11,8 @@ export default function UploadForm({ config }: { config?: { defaultDownloadPrice
   const [title, setTitle] = useState<string>("");
   const [singer, setSinger] = useState<string>("");
   const [genre, setGenre] = useState<string>("Pop");
+  const [accessMode, setAccessMode] = useState<"promo" | "paid_download">("promo");
+  const [previewPercent, setPreviewPercent] = useState<number>(75);
   const defaultDownloadPrice = config?.defaultDownloadPrice ?? Number(process.env.NEXT_PUBLIC_TRACK_DOWNLOAD_PRICE || 0);
   const [downloadPrice, setDownloadPrice] = useState<number>(defaultDownloadPrice);
   const [status, setStatus] = useState<string>("");
@@ -31,6 +33,8 @@ export default function UploadForm({ config }: { config?: { defaultDownloadPrice
       uploadFormData.append("file", file);
       uploadFormData.append("title", title);
       uploadFormData.append("singer", singer);
+      uploadFormData.append("accessMode", accessMode);
+      uploadFormData.append("previewPercent", String(previewPercent));
       if (coverFile) uploadFormData.append("cover", coverFile);
 
       const uploadRes = await fetch("/api/upload/track", { method: "POST", headers: { "x-file-name": encodeURIComponent(file.name) }, body: uploadFormData });
@@ -65,7 +69,12 @@ export default function UploadForm({ config }: { config?: { defaultDownloadPrice
       trackFormData.append("title", title);
       trackFormData.append("singer", singer);
       trackFormData.append("genre", genre);
-      trackFormData.append("downloadPrice", String(downloadPrice));
+      trackFormData.append("accessMode", accessMode);
+      trackFormData.append("previewPercent", String(previewPercent));
+      if (uploadData.durationSec) trackFormData.append("durationSec", String(uploadData.durationSec));
+      if (uploadData.previewFileId) trackFormData.append("previewFileId", String(uploadData.previewFileId));
+      if (uploadData.previewMessageId !== undefined && uploadData.previewMessageId !== null) trackFormData.append("previewMessageId", String(uploadData.previewMessageId));
+      trackFormData.append("downloadPrice", String(accessMode === "promo" ? 0 : downloadPrice));
       trackFormData.append("audioUrl", audioStreamUrl);
       if (fileId) { trackFormData.append("fileId", fileId); trackFormData.append("audioFileId", fileId); }
       if (telegramChatId) trackFormData.append("telegramChatId", telegramChatId);
@@ -129,11 +138,26 @@ export default function UploadForm({ config }: { config?: { defaultDownloadPrice
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Цена скачивания (сум)</label>
-              <input type="number" min={defaultDownloadPrice} step="500" required disabled={isProcessing} value={downloadPrice} onChange={(e) => setDownloadPrice(Number(e.target.value))} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 font-semibold text-violet-700" />
-              <span className="text-[11px] text-gray-500 mt-0.5 block">Скачивание трека: {defaultDownloadPrice.toLocaleString()} сум (100% автору)</span>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Режим доступа</label>
+              <select disabled={isProcessing} value={accessMode} onChange={(e) => setAccessMode(e.target.value === "paid_download" ? "paid_download" : "promo")} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500">
+                <option value="promo">Для популярности (бесплатно)</option><option value="paid_download">Платное скачивание</option>
+              </select>
             </div>
           </div>
+          {accessMode === "paid_download" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Цена скачивания (сум)</label>
+                <input type="number" min={defaultDownloadPrice} step="500" required disabled={isProcessing} value={downloadPrice} onChange={(e) => setDownloadPrice(Number(e.target.value))} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 font-semibold text-violet-700" />
+                <span className="text-[11px] text-gray-500 mt-0.5 block">Скачивание трека: {defaultDownloadPrice.toLocaleString()} сум (100% автору)</span>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Превью (%): {previewPercent}%</label>
+                <input type="range" min={50} max={90} step={5} disabled={isProcessing} value={previewPercent} onChange={(e) => setPreviewPercent(Number(e.target.value))} className="w-full accent-violet-600 mt-2" />
+                <span className="text-[11px] text-gray-500 mt-0.5 block">До покупки играет {previewPercent}% трека</span>
+              </div>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Обложка трека</label>
             <input type="file" accept="image/*" disabled={isProcessing} onChange={(e) => setCoverFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100" />

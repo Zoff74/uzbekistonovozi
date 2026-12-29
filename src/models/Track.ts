@@ -1,12 +1,19 @@
 import { Schema, model, models, Document, Types } from "mongoose";
 import { IUser } from "./User";
 
+export type MediaAccessMode = "promo" | "paid_download";
+
 export interface ITrack extends Document {
     title: string;
     singer: string;
     genre: string;
     duration?: string;
+    durationSec?: number;
     contentType?: 'song' | 'music';
+    accessMode: MediaAccessMode;
+    previewPercent: number;
+    previewFileId?: string | null;
+    previewMessageId?: number;
     downloadPrice?: number;
     paymentId?: string;
     cover: string;
@@ -34,7 +41,26 @@ const TrackSchema = new Schema<ITrack>({
     singer: { type: String, required: true, trim: true },
     genre: { type: String, required: true, trim: true, default: "Pop" },
     duration: { type: String, required: false, default: "0:00" },
+    durationSec: { type: Number, required: false, default: 0, min: 0 },
     contentType: { type: String, enum: ['song', 'music'], required: false, default: "song" },
+
+    accessMode: {
+        type: String,
+        enum: ['promo', 'paid_download'],
+        default: 'promo',
+        required: true,
+        index: true,
+    },
+    previewPercent: {
+        type: Number,
+        required: true,
+        default: 75,
+        min: 20,
+        max: 90,
+    },
+    previewFileId: { type: String, required: false, default: null },
+    previewMessageId: { type: Number, required: false },
+
     downloadPrice: { type: Number, required: false, default: 5000, min: 0 },
     paymentId: { type: String, required: false },
 

@@ -1,14 +1,22 @@
 import { Schema, model, models, Document, Types } from "mongoose";
 import { IUser } from "./User";
 
+export type MediaAccessMode = "promo" | "paid_download";
+
 export interface IVideo extends Document {
   title: string;
   singer: string;
   genre?: string;
   duration?: string;
+  durationSec?: number;
+  accessMode: MediaAccessMode;
+  previewPercent: number;
+  previewFileId?: string | null;
+  previewMessageId?: number;
   downloadPrice?: number;
   telegramUrl: string;
   telegramFileId?: string;
+  telegramMessageId?: number;
   videoUrl?: string;
   cover: string;
   coverFileId?: string;
@@ -32,9 +40,29 @@ const VideoSchema = new Schema<IVideo>(
     singer: { type: String, required: true, trim: true },
     genre: { type: String, required: false, default: "Clip", trim: true },
     duration: { type: String, required: false, default: "0:00" },
+    durationSec: { type: Number, required: false, default: 0, min: 0 },
+
+    accessMode: {
+      type: String,
+      enum: ["promo", "paid_download"],
+      default: "promo",
+      required: true,
+      index: true,
+    },
+    previewPercent: {
+      type: Number,
+      required: true,
+      default: 75,
+      min: 20,
+      max: 90,
+    },
+    previewFileId: { type: String, required: false, default: null },
+    previewMessageId: { type: Number, required: false },
+
     downloadPrice: { type: Number, required: false, default: 10000, min: 0 },
     telegramUrl: { type: String, required: true, trim: true },
     telegramFileId: { type: String, required: false, default: "" },
+    telegramMessageId: { type: Number, required: false },
     videoUrl: { type: String, required: false, default: "" },
     cover: { type: String, required: true, default: "/default-cover.webp" },
     coverFileId: { type: String, required: false },
